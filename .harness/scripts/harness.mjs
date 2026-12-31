@@ -670,10 +670,13 @@ function questionBatch(stageId, state, questions) {
 // E2E 2026-12-08 finding 6: a fresh session that re-runs `next` with the user's answer as its turn text must pass that answer
 // via reply instead of asking again; whether the turn answers the questions is the orchestrator's call, never the runner's.
 const REPLY_CMD = `\`node .harness/scripts/harness.mjs reply --text <verbatim> (--intent recommended | --choices '[{"question_id":"<id>","option_id":"<id>"}]')\``;
-const WHICH_STAGE = 'where <stage-id> is the one of revisable_stages that the user names or that owns what changes, which is often not the stage that asks: discover interviews the user and holds the stakeholder discussion (스테이크홀더 단계), requirements holds the rules; only when no other stage is meant, the stage_id of this ask.';
-// A user who opens a turn with a request (go back to a stage, add something) while a question is still open is not answering it. Without
-// this way in, the relay passed the request as an answer, nothing was recorded and the old question was asked again.
-const REDO = ` When the user's message of this turn asks for something instead of answering (to run an earlier stage again, to add or change something, to have the questions checked again), show nothing and pass the whole message verbatim now: \`node .harness/scripts/harness.mjs reply --revise-text <verbatim> --revise-stage <stage-id>\`, ${WHICH_STAGE}`;
+// What each stage decides, so that a request reaches the stage it is about and not the one whose question happens to be open. A user who opens
+// a turn by asking for an earlier stage is not answering the open question. Every ask carries this, whichever way it was made.
+const STAGE_DECIDES = {
+  discover: 'interview of the user and stakeholder discussion (스테이크홀더 단계): what is wanted, new goals and topics', requirements: 'requirements document: rules, exceptions, terms',
+  'tactical-design': 'event storming and domain model', interface: 'technology, API, data and screen contracts', 'to-ticket': 'split into tickets', 'frontend-design-brief': 'look of the screens', 'tactical-code': 'code of the last ticket',
+};
+const reviseInstruction = (stages) => ` When the user's message of this turn asks for something else instead of answering (an earlier stage again, something new or changed, the questions checked again), show nothing and run \`node .harness/scripts/harness.mjs reply --revise-text <the whole message verbatim> --revise-stage <stage-id>\` now. <stage-id> is the stage the user names, else the one that decides what changes; often not the stage that asks: ${stages.map((id) => `${id} = ${STAGE_DECIDES[id] ?? id}`).join('; ')}.`;
 function batchInstruction(stageId, index, total, batch, shown) {
   const ids = batch.map((question) => question.question_id).join('\n');
   const same = (asked) => asked?.stage_id === stageId && asked?.batch?.index === index && (asked.questions || []).map((question) => question.question_id).join('\n') === ids;
@@ -681,8 +684,8 @@ function batchInstruction(stageId, index, total, batch, shown) {
   const undeclared = last?.handled_as?.reason === 'no_choices_declared' && same(last.asked)
     ? ' The previous reply was not recorded because it declared no choices; the runner did not judge the user\'s words. Declare one choice per question with --choices.'
     : '';
-  if (!shown) return `Show these questions in Korean (batch ${index} of ${total}; one AskUserQuestion call), then end the turn: the user has not seen them, so no earlier words answer them, a wish to stop here included, and no \`reply --text\` runs before the user answers. With the answer run ${REPLY_CMD} for this batch only.${undeclared}${REDO}`;
-  return `These questions (batch ${index} of ${total}) were already shown. If this turn's user message answers them, pass it now verbatim: run ${REPLY_CMD} for this batch only, declaring the option id of each question. Show the questions in Korean (one AskUserQuestion call) only when the user has not answered them.${undeclared}${REDO}`;
+  if (!shown) return `Show these questions in Korean (batch ${index} of ${total}; one AskUserQuestion call), then end the turn: the user has not seen them, so no earlier words answer them, a wish to stop here included, and no \`reply --text\` runs before the user answers. With the answer run ${REPLY_CMD} for this batch only.${undeclared}`;
+  return `These questions (batch ${index} of ${total}) were already shown. If this turn's user message answers them, pass it now verbatim: run ${REPLY_CMD} for this batch only, declaring the option id of each question. Show the questions in Korean (one AskUserQuestion call) only when the user has not answered them.${undeclared}`;
 }
 
 // E2E 2026-12-08 finding 1 (ADR-016 D1/D7): before any workflow exists the runner owns the worktree choice. `next --request`
@@ -842,7 +845,7 @@ async function takeOver(cancelExecutionId, cancelCurrent = false, caller = null)
   return {
     kind: 'recover', code: 'TAKEOVER_REFUSED', stage_id: stageId, execution_id: entry.execution_id,
     reason: failure?.why || failure?.error || run.error || 'The interrupted stage could not be relaunched.',
-    next: nextHint,
+    next: cancelCurrent ? 'This command cancels only to start the stage again. When the user asked to cancel or stop it, or for another stage, run `node .harness/scripts/harness.mjs next --pause` now; it stops a stage whose worker is running too.' : nextHint,
   };
 }
 
@@ -1715,7 +1718,7 @@ async function pendingRequest(text) {
   const questions = asked.questions || [];
   const option = questions.length === 1 ? (questions[0].options || []).filter((item) => item?.id === said || String(item?.label ?? '').trim() === said) : [];
   if (option.length === 1) return reply(['--text', text, '--choices', JSON.stringify([{ question_id: questions[0].question_id, option_id: option[0].id }])]);
-  return { kind: 'ask', ...asked, user_message: text, reply_required: true, instruction: `This turn's text came while this ask is pending: do not ask it again. When it answers the ask, map user_message to the options and run \`node .harness/scripts/harness.mjs reply --text <user_message verbatim> (--intent <option id|approve|recommended> | --choices '[{"question_id":"<id>","option_id":"<id>"}]')\`. When it asks for something else or changes something, run \`reply --revise-text <user_message verbatim> --revise-stage <stage-id>\`, ${WHICH_STAGE}` };
+  return { kind: 'ask', ...asked, user_message: text, reply_required: true, instruction: `This turn's text came while this ask is pending: do not ask it again. When it answers the ask, map user_message to the options and run \`node .harness/scripts/harness.mjs reply --text <user_message verbatim> (--intent <option id|approve|recommended> | --choices '[{"question_id":"<id>","option_id":"<id>"}]')\`.` };
 }
 
 // A recover never asks the orchestrator for a tool its lock forbids (ADR-016 D9): its next is harness.mjs next|reply only.
@@ -1781,7 +1784,7 @@ try {
   else if (command === 'next' && flag('--request')) { await rebindOrchestrator(caller); result = (timing.mode === null ? await pendingRequest(flag('--request')) : null) ?? (readState() ? await next() : await startRequest(flag('--request'), flag('--plan-set-id'), timing.mode)); }
   else if (command === 'reply' && (args.includes('--text') || args.includes('--revise-text'))) { await rebindOrchestrator(caller); result = await reply(args); }
   else { process.stderr.write(`${USAGE}\n`); process.exit(2); }
-  if (result?.kind === 'ask') { const revisable_stages = revisableStageIds(root); if (revisable_stages.length) result = { ...result, revisable_stages }; }
+  if (result?.kind === 'ask') { const revisable_stages = revisableStageIds(root); if (revisable_stages.length) result = { ...result, ...(result.instruction ? { instruction: `${result.instruction}${reviseInstruction(revisable_stages)}` } : {}), revisable_stages }; }
   result = { ...guardRecover(result), conversation: conversation({ forNext: command === 'next' }), capabilities: result.kind === 'done' && result.workspace ? orchestratorCapabilities(result.workspace) : orchestratorCapabilities(root, readState()) };
   if (result.kind === 'spawn') endDispatch?.({ execution_id: result.execution_id, stage: result.stage_id });
   process.stdout.write(`${JSON.stringify(result)}\n`);
