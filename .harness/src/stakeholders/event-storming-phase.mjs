@@ -31,6 +31,7 @@ export function eventStormingFirst({ root, planSetId, stageId, context = {} }) {
   // What the user says while the result still waits for the confirmation is about that result, not about the old design.
   const storm = readStorm(root, planSetId), waiting = storm && (!storm.confirmed_by || outdatedMethod(storm)) && Object.keys({ ...storm.activities, ...storm.work }).length > 0;
   const step = eventStormingStep(root, planSetId);
-  if (designed && !waiting && !(storm && ['update', 'probe'].includes(step)) && (context.user_revision || context.reopen?.reason === 'dependency_gap')) return false;
+  // A confirmed result covered every activity there was: whatever it still needs came with the requirements since, a new activity too.
+  if (designed && !waiting && !storm?.confirmed_by && !(storm && ['update', 'probe'].includes(step)) && (context.user_revision || context.reopen?.reason === 'dependency_gap')) return false;
   return step !== null && step !== 'done';
 }
