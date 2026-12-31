@@ -14,6 +14,8 @@ export const PROBE_LIMIT = 2; // open points a role may raise about changed rule
 export const REJECTIONS = 3;
 export const STORM_METHOD = 4; // a picture made by an earlier method is made again from the start
 const END = '끝';
+// What a path that ends before its last step means for whoever ran it: nothing after it happens there either, or it goes on.
+const STOP = '중단', BACK = '돌아감', ENDS = [END, STOP, BACK];
 const KINDS = ['missing', 'conflict', 'design'];
 const list = (value) => (Array.isArray(value) ? value : []);
 const filled = (value) => typeof value === 'string' && value.trim() !== '';
@@ -272,6 +274,26 @@ function gapProblems(gaps, rules) {
 }
 
 // The grammar of the method for one flow, and that a reader can walk it: `names` are the flows of the activity a step may lead to.
+// Each flow is told by itself, and one that is still to be put right does not count yet. Walked together they must come to an end: the way back into this flow through another one, or null.
+function roundTrip(storm, part, name, paths) {
+  const all = new Map([...flowsOf(storm, part).filter((flow) => flow.name !== name).map((flow) => (known(storm, part) ? !pointsOf(storm, part.id, flow).length && flow : work(storm, part)?.built[flow.name])).filter(Boolean).map((flow) => [flow.name, flow.paths]), [name, paths]]);
+  const targets = (path) => list(path?.steps).flatMap((step) => [step?.run, ...list(step?.events).map((item) => item?.next)]).filter((next) => filled(next) && !ENDS.includes(next));
+  const seen = new Set();
+  const walk = (flow, path, way) => {
+    for (const next of targets(path)) {
+      const own = all.get(flow).find((item) => item?.name === next), to = own ? flow : next;
+      if (!own && next === name) return [...way, next];
+      const target = own ?? all.get(next)?.[0], key = `${to}/${target?.name}`;
+      if (!target || seen.has(key)) continue;
+      seen.add(key);
+      const found = walk(to, target, own ? way : [...way, next]);
+      if (found) return found;
+    }
+    return null;
+  };
+  for (const path of paths) { const found = walk(name, path, [name]); if (found && found.length > 2) return found; }
+  return null;
+}
 function flowProblems(storm, parts, part, name, reply, names) {
   const paths = list(reply.paths), own = paths.map((path) => path?.name), problems = [], lines = nameable(parts, part, flowsOf(storm, part).find((flow) => flow.name === name) ?? {}), refs = new Set(lines.flatMap((line) => [line.ref, line.rule]));
   if (own[0] !== name) problems.push(`the first of paths must be named "${name}"`);
@@ -301,11 +323,15 @@ function flowProblems(storm, parts, part, name, reply, names) {
         if (!filled(item?.event)) problems.push(`${here}: an event is empty`);
         if (list(step.events).length > 1 && !filled(item?.when)) problems.push(`${here} "${item?.event}": say in when under which condition this one of the outcomes happens`);
         if (item?.next === name) problems.push(`${here} "${item.event}" leads back to the start of its own flow: a later request is a run of its own, so the path ends here`);
-        if (filled(item?.next) && item.next !== END) { led.add(item.next); if (!reaches(item.next)) problems.push(`${here}: "${item.next}" is no path here, no flow of flows and none of other_flows`); }
+        if (item?.next === END && steps[at + 1]) problems.push(`${here} "${item.event}" ends before the last step. Write ${STOP} when whoever ran this path must not go on either (refused, not allowed, nothing to go on with), ${BACK} when they go on`);
+        if (list(step.events).filter((other) => oneLine(other?.event) === oneLine(item?.event)).length > 1) problems.push(`${here}: "${item?.event}" stands there twice. Name what is different, or make it one event`);
+        if (filled(item?.next) && !ENDS.includes(item.next)) { led.add(item.next); if (!reaches(item.next)) problems.push(`${here}: "${item.next}" is no path here, no flow of flows and none of other_flows`); }
       }
     });
     if (path !== paths[0] && !paths.some((other) => list(other?.steps).some((step) => step?.run === path?.name || list(step?.events).some((item) => item?.next === path?.name))) && !filled(steps[0]?.policy)) problems.push(`nothing leads to the path "${path?.name}"`);
   }
+  const round = roundTrip(storm, part, name, paths);
+  if (round) problems.push(`Never comes to an end: ${round.map((flow) => `"${flow}"`).join(' → ')}. One of them runs the other; the other ends and leaves the rest to it`);
   for (const item of list(reply.left_out)) if (!filled(item?.line) || !filled(item?.why)) problems.push('each of left_out needs line and why'); else problems.push(...known('left_out', [item.line]));
   problems.push(...(Array.isArray(reply.gaps) ? gapProblems(reply.gaps, part.rules) : ['gaps must be a list, [] when nothing new is open']));
   return problems;
@@ -587,9 +613,9 @@ export function requirementsGap(storm) {
 // The result as the later stages and the user read it: flows step by step, nothing about how they were found.
 export function stormDocument(storm, parts) {
   const out = ['# 이벤트 스토밍', '', '승인된 요구사항에서 일어나는 이벤트와 그 원인을 흐름별로 적은 결과다. 규칙의 원문은 `requirements.md`에 있다.', '',
-    '- 번호 하나가 한 단계다. 액터가 커맨드를 내리고, 그 아래의 이벤트 중 하나가 일어난다.', '- 화살표가 없으면 다음 번호로 간다.', '- "여기서 끝"이면 이 경로가 끝난다. 다른 경로가 불렀다면 그곳의 다음 번호로 돌아간다.', '- ↻는 다른 경로나 흐름을 거친다는 뜻이다.', ''];
+    '- 번호 하나가 한 단계다. 액터가 커맨드를 내리고, 그 아래의 이벤트 중 하나가 일어난다.', '- 화살표가 없으면 다음 번호로 간다.', '- "여기서 끝"이면 이 경로가 끝난다. 다른 경로가 불렀다면 그곳의 다음 번호로 돌아간다.', '- "모두 중단"이면 이 경로를 부른 곳도 함께 멈춘다.', '- ↻는 다른 경로나 흐름을 거친다는 뜻이다.', ''];
   const rules = (items) => [...new Set(list(items).map((item) => item.rule))].map((rule) => { const own = items.filter((item) => item.rule === rule); return `   - 규칙 ${rule} ${own[0].title}: ${own.map((item) => item.line).join(' / ')}`; });
-  const leads = (item) => (!item.next ? '' : item.next === END ? ' (여기서 끝)' : ` → "${item.next}"`);
+  const leads = (item) => (!item.next ? '' : item.next === STOP ? ' (모두 중단)' : [END, BACK].includes(item.next) ? ' (여기서 끝)' : ` → "${item.next}"`);
   for (const part of parts) {
     const flows = known(storm, part)?.flows ?? Object.values(work(storm, part)?.built ?? {});
     if (!flows.length) continue;
