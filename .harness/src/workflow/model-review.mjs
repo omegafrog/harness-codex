@@ -1,7 +1,7 @@
 // A fresh reader looks once whether a model keeps its rules; after each correction another looks only at what was still open.
 // It ends when nothing is, or after the last look, and the user sees what is left.
 export const MODEL_LOOKS = 4;
-import { classText, list, modelInput } from './design-model.mjs';
+import { asideLines, classText, list, modelInput } from './design-model.mjs';
 
 export const REVIEW_GUIDE = '.harness/internal-skills/tactical-design/references/model-review.md';
 const filled = (value) => typeof value === 'string' && value.trim().length > 0;
@@ -17,6 +17,7 @@ export function reviewInput(task, models, reply, { context, before = null, other
     guide: REVIEW_GUIDE, sections: [before ? 'again' : 'first'], activity, rule_lines, rules_kept_elsewhere, flows: before && touched.length ? touched : flows, ...(before ? {} : { other_flows, models_of_other_activities, reasons: Object.fromEntries(list(reply.models).map((model) => [model.name, [model.together, model.instead, model.why, ...list(model.groups).map((group) => group.why), ...list(model.refers).map((item) => item.why)].filter(filled)]).filter(([, texts]) => texts.length)) }), job: `review-${task.biz}`,
     classes: models.map(classText).join('\n\n'),
     placed: Object.fromEntries(list(reply.models).flatMap((model) => list(model.operations).map((operation) => [`${model.name}.${operation.name}`, [...list(operation.rules), ...list(operation.judged).flatMap((item) => list(item.rules))]])).filter(([, rules]) => rules.length)),
+    ...(list(reply.no_model).length ? { no_model: reply.no_model } : {}),
     runs_after_an_event: list(reply.reactions).map((item) => `${list(task.policies).find((policy) => policy.id === item.policy)?.policy ?? item.policy} → ${item.calls}`),
     ...(before ? { findings: before.findings.map(({ still, ...item }) => (still ? { ...item, left_last_time: still } : item)), answers: list(reply.answers) } : {}),
   };
@@ -27,7 +28,7 @@ const pointProblems = (name, items, task) => list(items).flatMap((item, at) => [
   ...(!filled(item?.case) || !filled(item?.needs) ? [`${name}[${at}]: \`case\` and \`needs\` are missing`] : [])]);
 
 // Every reason the answer of the reader cannot be taken.
-export function reviewProblems(task, models, answer, before = null) {
+export function reviewProblems(task, models, answer, before = null, reply = null) {
   if (before) {
     const told = new Map(list(answer?.findings).map((item) => [item?.id, item]));
     return [...before.findings.filter((item) => typeof told.get(item.id)?.closed !== 'boolean').map((item) => `findings misses ${item.id}: closed true or false`), ...before.findings.filter((item) => told.get(item.id)?.closed === false && !filled(told.get(item.id).why)).map((item) => `${item.id} is not closed: say in why what can still happen and what is missing`), ...pointProblems('broken', answer?.broken, task)];
@@ -36,8 +37,9 @@ export function reviewProblems(task, models, answer, before = null) {
   if (!Array.isArray(answer.from_elsewhere)) return ['`from_elsewhere` is missing: each thing a rule line uses that a flow of other_flows made; [] when there is none'];
   if (!Array.isArray(answer.unasked) || answer.unasked.some((item) => !filled(item?.at) || !filled(item?.what))) return ['`unasked` is a list with `at` and `what` of each part of the model that no rule and no flow speaks of; [] when there is none'];
   const known = members(models), found = new Set(answer.findings.flatMap((item) => list(item?.rules)));
-  return [...task.lines.filter((line) => !found.has(line.ref) && !answer.kept[line.ref]).map((line) => `${line.ref} is neither in kept nor in a finding`),
-    ...Object.entries(answer.kept).filter(([ref, at]) => !found.has(ref) && !String(at).split(',').every((name) => known.has(name.trim()))).map(([ref, at]) => `kept ${ref}: ${at} is no field or operation of the classes`), ...pointProblems('findings', answer.findings, task),
+  const outside = new Set(asideLines(reply));
+  return [...task.lines.filter((line) => !found.has(line.ref) && !answer.kept[line.ref] && !outside.has(line.ref)).map((line) => `${line.ref} is neither in kept nor in a finding`),
+    ...Object.entries(answer.kept).filter(([ref, at]) => !found.has(ref) && !outside.has(ref) && !String(at).split(',').every((name) => known.has(name.trim()))).map(([ref, at]) => `kept ${ref}: ${at} is no field or operation of the classes`), ...pointProblems('findings', answer.findings, task),
     ...answer.from_elsewhere.filter((item) => !list(item?.rules).length || !filled(item.what) || !(filled(item.at) ? item.at.split(',').every((name) => known.has(name.trim())) : item.rules.some((ref) => found.has(ref)))).map((item) => `from_elsewhere "${item?.what ?? ''}": needs rules, what, and in at the field or operation that takes it, as Model.member; where nothing takes it, leave at empty and make it a finding`)];
 }
 

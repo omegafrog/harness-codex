@@ -47,7 +47,8 @@ The input has your groups with their ids, and the flows with commands (`C`), eve
   {"name": "LoanStatus", "korean": "대출 상태", "kind": "enum", "purpose": "대출이 어디까지 왔는지", "part_of": "Loan", "values": [{"name": "LENT", "means": "빌려 간 상태"}, {"name": "RETURNED", "means": "돌려준 상태"}]}
  ],
  "reactions": [{"policy": "P1", "calls": "Loan.extend"}],
- "actor_steps": [{"step": "C5", "why": "이용자가 책을 둘러볼 뿐 지킬 규칙이 없다"}]}
+ "actor_steps": [{"step": "C5", "why": "이용자가 책을 둘러볼 뿐 지킬 규칙이 없다"}],
+ "no_model": [{"rules": ["INV-90.1"], "why": "출시 전 시험을 누가 하는지 정할 뿐, 대출에서 일어나는 일이 아니다"}]}
 ```
 
 - `kind`: `aggregate`; `entity`, `value` or `enum` (with `part_of`, the aggregate it belongs to; a value or enum of several models has none), `service` (with `why`), `outside` (a model of another context this activity asks; only what it asks).
@@ -55,6 +56,7 @@ The input has your groups with their ids, and the flows with commands (`C`), eve
 - `by` of `rejects` names the fields and params that decide it; a Boolean handed over is only the word of the caller.
 - What a later step depends on (the matter is settled, something was shown first, a fact is confirmed) is held by an aggregate and set by its operation, not returned and handed over again. What must not change later is told apart by type from what may.
 - Every group goes to one model, and each of its lines to the operations of that model that need it. Every command is taken by an operation or listed in `actor_steps`. The events of a command belong to the operation that takes it; only when two operations share a command, `events` of each says which it makes.
+- `no_model`: rule lines that are about something other than what this activity does while it runs, each with `why`: how the product is tested before release, how its makers decide to improve it. A model for them would be a checklist with fields. A rule that is only hard to keep, or judged by somebody, does not go here, and where the activity itself is measuring or testing, its rules have models. The commands of such a rule go to `actor_steps`.
 - A model in `models_of_other_activities` is the same model here: use its `name` and `kind` and give only what this activity adds.
 - `from` (only what another activity makes): `"BIZ-02: <name of the flow>"`.
 - `present_model` was kept before the rules or flows changed; its ids of groups, commands and policies are old. Keep what still fits. `wish`, when there is one, is what the user wants changed: do it.
@@ -71,7 +73,7 @@ The model is there (`present_model`, its ids are those of this input). Return on
 ```
 
 - `wish`: what the user wants changed. `still_open`, `findings`: where the model lets a rule be broken; `still` says what the last correction left. Put all of them right at once. `answers`: one for each of `findings`, with what you changed or the rule that speaks against it; `[]` without `findings`.
-- `changed`: each model that changes and each new one, whole. `removed`: names of those that go. `reactions` or `actor_steps` only when they change, then the whole list.
+- `changed`: each model that changes and each new one, whole. `removed`: names of those that go. `reactions`, `actor_steps` or `no_model` only when they change, then the whole list.
 - With `findings`, `present_model` holds the models they speak of, `classes` all of the activity.
 - Give a correction to the model that holds the facts it needs. A new model only for facts none of them has: never the same fact in two.
 - It goes into everything that speaks of it: `does`, `rejects`, the `when` of `states`, the reasons. What neither a rule nor a flow speaks of any more goes, with every type, param and sentence that names it. The rest stays as it is.

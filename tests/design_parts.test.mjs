@@ -6,9 +6,9 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { DESIGN_PARTS_GUIDE, acceptDesignPart, designByPart, designPartStep, openDesignPart, partDocument, partQuestion, staleIds, startDesignParts } from '../.harness/src/workflow/design-parts.mjs';
 import { mergedReply, settled, contextModels, designWithModels, groupProblems, keptModel, modelDocument, modelProblems, modelTask, numberedGroups } from '../.harness/src/workflow/design-model.mjs';
-import { openFindings, reviewProblems } from '../.harness/src/workflow/model-review.mjs';
+import { openFindings, reviewInput, reviewProblems } from '../.harness/src/workflow/model-review.mjs';
 import { activities } from '../.harness/src/stakeholders/event-storming.mjs';
-import { evaluateTacticalDesignGate, readContextDesign } from '../.harness/src/workflow/domain-model-gate.mjs';
+import { checkRuleCoverage, evaluateTacticalDesignGate, readContextDesign } from '../.harness/src/workflow/domain-model-gate.mjs';
 import { questionContextProblems } from '../.harness/src/workflow/questions.mjs';
 
 const GUIDE = '.harness/internal-skills/tactical-design/GUIDE.md';
@@ -276,4 +276,34 @@ test('the command makes the models of one activity after the other, and stops ea
   put('.io/runtime/stakeholders/p1/event-storming/storm.json', JSON.stringify({ ...STORM, activities: { ...STORM.activities, 'BIZ-02': { ...STORM.activities['BIZ-02'], flows: [flowOf('반납', [{ actor: '사서', command: '책을 받는다', rules: [], events: [{ event: '반납됨', rules: [] }] }])] } } }));
   assert.deepEqual(run('next').left, ['BIZ-02'], 'a flow that changed has its activity modelled again');
   assert.deepEqual(run('accept', '--part', 'domain-model').parts, ['application-service']);
+});
+
+test('a rule that is not about the business stands outside the models with its reason', () => {
+  const task = modelTask(STORM, parts(), 'BIZ-01'), groups = [{ id: 'G1', about: '연체', rules: ['INV-01.1'] }, { id: 'G2', about: '시험', rules: ['INV-01.2'] }];
+  const reply = (no_model, rules = ['INV-01.1']) => ({ models: LOANS({ ...LOAN, groups: [{ id: 'G1' }], operations: [{ ...EXTEND, rules, judged: [] }] }), reactions: [{ policy: 'P1', calls: 'Loan.extend' }], no_model });
+  const aside = [{ rules: ['INV-01.2'], why: '출시 전 시험 방법이다' }], problems = (value) => modelProblems(task, settled(value, groups), [], groups).join('\n');
+  assert.equal(problems(reply(aside)), '');
+  assert.match(problems(reply([])), /G2 \(시험\) is taken by 0 models[\s\S]*No model keeps INV-01\.2/);
+  assert.match(problems(reply([{ rules: ['INV-01.2'] }])), /no_model: each needs/);
+  assert.deepEqual(settled(reply(aside, ['INV-01.1', 'INV-01.2']), groups).no_model, [], 'a line a model keeps is not outside');
+  const models = reply(aside).models, answer = { kept: { 'INV-01.1': 'Loan.extend' }, findings: [], from_elsewhere: [], unasked: [] };
+  assert.deepEqual(reviewProblems(task, models, answer, null, reply(aside)), []);
+  assert.match(reviewProblems(task, models, answer).join(), /INV-01\.2 is neither/);
+  assert.deepEqual(reviewInput(task, models, reply(aside), { context: 'lending' }).no_model, aside);
+  assert.match(modelDocument([keptModel(task, reply(aside), 'lending', groups)]), /### 모델에 넣지 않은 규칙[\s\S]*출시 전 시험 방법이다/);
+});
+
+test('the last check of the design asks for no owner of a rule that stands outside the models', () => {
+  const task = modelTask(STORM, parts(), 'BIZ-02'), entry = keptModel(modelTask(STORM, parts(), 'BIZ-01'), { models: LOANS({ ...LOAN, operations: [EXTEND] }), reactions: [] }, 'lending');
+  const other = { ...keptModel(task, { models: [], no_model: [{ rules: ['INV-02.1'], why: '출시 전 시험 방법이다' }] }, 'lending') }, contexts = readContextDesign(designWithModels('', [entry, other], 'p1'));
+  assert.match(contexts[0].outside[0]['모델에 넣지 않은 규칙'], /^INV-02 /);
+  const requirements = '### BIZ-01 대출\n\n#### 핵심 규칙\n\n##### INV-01 연장\n- 한 번\n\n##### INV-02 반납\n- 종료\n';
+  const missing = (given) => checkRuleCoverage({ requirements, contexts: given, coverage: [] }).filter((error) => error.code === 'RULE_COVERAGE_MISSING').map((error) => error.id).join();
+  assert.doesNotMatch(missing(contexts), /INV-02/);
+  assert.match(missing([{ ...contexts[0], outside: [] }]), /INV-02/);
+});
+
+test('one thing has one id', () => {
+  const copy = { ...PERIOD, fields: [...PERIOD.fields, { name: 'of', type: 'Optional<LendingId>', means: '대출' }] }, models = [{ ...LOAN, name: 'Lending', operations: [] }, copy];
+  assert.equal(settled({ models }, []).models[1].fields.at(-1).type, 'Optional<LoanId>');
 });

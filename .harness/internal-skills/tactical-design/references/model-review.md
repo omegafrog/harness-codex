@@ -17,9 +17,11 @@ A rule is kept when the model as written cannot get into a state, or give a resu
 - A rule has to hold in every part that speaks of it: what an operation does, what it rejects, and the `when` of the state it moves. One of them that says otherwise breaks it; an `Optional` that may be left out where the rule needs it does too.
 - Judge only this. Names, style, storage, technology, screens, and other ways to cut the model are no finding. A rule of `rules_kept_elsewhere` is kept elsewhere.
 
+- `no_model` are lines the maker put into no model, with the reason. That is right only for what this activity does not do while it runs, such as how the product is tested or improved by its makers. Any other line there is not kept. The other way round, a model that only holds such lines is `unasked`.
+
 ## `first`
 
-Go through every line of `rule_lines`.
+Go through every line of `rule_lines` but those rightly in `no_model`.
 
 - `kept`: for each line that is kept, the field or operation that keeps it, as `Model.member`, several with a comma.
 - `findings`: every other line. Lines that break for one reason are one finding. `case`: the sequence that breaks the rule, with the operations by name. `needs`: the least that has to be held, handed over or rejected. All findings now: there is no second search.

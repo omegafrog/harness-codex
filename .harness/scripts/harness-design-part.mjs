@@ -121,7 +121,7 @@ async function models({ root, planSetId, home, storm, document, execution }) {
         const input = modelInput(wanted, { context, groups, others: around, present: base, left: draft ? [] : list(entry?.open), open: points.filter((point) => point.startsWith(`${biz} `)) });
         // Who puts right what a reader found gets the models and flows it speaks of.
         if (findings.length) Object.assign(input, { present_model: { ...base, models: modelsNamed(list(base.models), findings.map((item) => item.at)) }, classes: list(base.models).map(classText).join('\n\n'), findings, flows: reviewInput(wanted, [], base, { context, before: { findings } }).flows });
-        const whole = (reply) => { const merged = mergedReply(change ? base : null, reply); return Array.isArray(merged?.models) ? settled(merged, groups) : merged; };
+        const whole = (reply) => { const merged = mergedReply(change ? base : null, reply); return Array.isArray(merged?.models) ? settled(merged, groups, around) : merged; };
         const turn = draft ? `-${draft.looks + 1}` : '';
         const done = await asks(`model-${biz}${turn}`, { guide: MODEL_METHOD, sections: change ? ['models', 'change'] : ['models'], words: wordsFor(wanted, glossary), ...input, ...(wish && !draft ? { wish } : {}) }, (reply) => modelProblems(wanted, whole(reply), around, groups));
         if (!done.answer) return failed(done);
@@ -133,7 +133,7 @@ async function models({ root, planSetId, home, storm, document, execution }) {
       const made = keptModel(wanted, draft.reply, context, groups);
       if (!draft.looked) {
         const before = draft.looks ? draft : null, models = contextModels([...(await kept()).filter((item) => item.biz !== biz && item.context === context), made]).filter((model) => made.models.some((item) => item.name === model.name));
-        const done = await asks(`review-${biz}${before ? `-${draft.looks + 1}` : ''}`, reviewInput(wanted, models, draft.reply, { context, before, others: around, changed: list(draft.reply.models).filter((model) => draft.changed.includes(model.name)) }), (answer) => reviewProblems(wanted, models, answer, before));
+        const done = await asks(`review-${biz}${before ? `-${draft.looks + 1}` : ''}`, reviewInput(wanted, models, draft.reply, { context, before, others: around, changed: list(draft.reply.models).filter((model) => draft.changed.includes(model.name)) }), (answer) => reviewProblems(wanted, models, answer, before, draft.reply));
         if (!done.answer) return failed(done);
         const open = openFindings(done.answer, before), looks = draft.looks + 1, end = !open.length || looks >= MODEL_LOOKS;
         await save((now) => ({ drafts: { ...now.drafts, [biz]: end ? undefined : { ...draft, looked: true, looks, findings: open, last: Math.max(draft.last, ...open.map((item) => Number(item.id.slice(1)))) } },

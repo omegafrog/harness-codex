@@ -57,6 +57,8 @@ export function readContextDesign(text) {
       models: rowsOf(section, '모델', '종류', '식별자', '필드·구성 값', '메서드', '업무'),
       aggregates: rowsOf(section, 'Aggregate', 'Root', '구성원', '다른 Aggregate 참조'),
       rules: rowsOf(section, '소유 모델', '규칙', '근거', '담당 메서드'),
+      // Rules about something other than the business, each with its reason: they have no owner.
+      outside: rowsOf(section, '모델에 넣지 않은 규칙', '이유').filter((row) => !isBlank(row['이유'])),
       application: rowsOf(section, 'AS', '메서드', '업무', '호출 순서', '트랜잭션 경계', '사용 인터페이스'),
       interfaces: rowsOf(section, '인터페이스', '시그니처', '소유 위치', '사용 메서드', '실패 계약'),
     }];
@@ -295,7 +297,8 @@ function checkContextDesign(requirements, contexts, items = null, notes = [], ap
   for (const id of business) if (!covered.has(id)) serviceFailure('BIZ_WITHOUT_APPLICATION_METHOD', `${id} needs an Application Service method or an exclusively external owner`, id);
   // Do not guess an owner from the rule's wording. Aggregate design owns the missing
   // ownership decision; Domain Service may only own rules explicitly assigned there.
-  for (const id of rules) if (!ruleOwners.has(id)) fail(WORKTREE_STAGE.AGGREGATE_DESIGN, 'RULE_OWNER_UNASSIGNED', `${id} has no explicit model and method owner. Decide its owner from the approved domain model before continuing; do not assign it by inference.`, id);
+  const outside = new Set(contexts.flatMap((context) => (context.outside ?? []).flatMap((row) => ids(row['모델에 넣지 않은 규칙'], RULE_ID))));
+  for (const id of rules) if (!ruleOwners.has(id) && !outside.has(id)) fail(WORKTREE_STAGE.AGGREGATE_DESIGN, 'RULE_OWNER_UNASSIGNED', `${id} has no explicit model and method owner. Decide its owner from the approved domain model before continuing; do not assign it by inference.`, id);
   return errors;
 }
 
@@ -506,7 +509,7 @@ export function checkRuleCoverage({ requirements, contexts, coverage }) {
   const report = (code, rule, detail = rule) => found.set(code, [...(found.get(code) || []), { rule, detail }]);
   const seen = new Set();
   // result.rule_coverage copies the document's 규칙 책임 rows: a rule that has a row there is covered by that row.
-  const documented = new Set(contexts.flatMap((context) => (context.rules ?? []).flatMap((row) => ids(row['규칙'], RULE_ID))));
+  const documented = new Set(contexts.flatMap((context) => [...(context.rules ?? []).flatMap((row) => ids(row['규칙'], RULE_ID)), ...(context.outside ?? []).flatMap((row) => ids(row['모델에 넣지 않은 규칙'], RULE_ID))]));
   for (const entry of Array.isArray(coverage) ? coverage : []) {
     const rule = clean(entry?.rule_id);
     if (!approved.includes(rule)) { report('RULE_COVERAGE_RULE_UNKNOWN', rule || '(empty)'); continue; }
