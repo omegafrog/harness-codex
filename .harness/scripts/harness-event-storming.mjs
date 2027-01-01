@@ -14,7 +14,7 @@ import { runRoles } from '../../.harness/src/stakeholders/run-roles.mjs';
 import { loadRoleRunner } from '../../.harness/src/providers/role-runner.mjs';
 
 const USAGE = `Usage: harness-event-storming.mjs <command> --execution-id <the execution id of your assignment>
-  run                         does the next step (split, find, timeline, check, discuss, build, read, amend, update or probe) and names what follows
+  run                         does the next step (split, find, timeline, check, discuss, build, read, amend, update, probe or recheck) and names what follows
   answer --input <file.json>  records what the user answered: {"decisions":[{"gap","option"|"rule","source"}],"confirm":"<question id>","changes":[{"biz","text"}],"individually":true}
   write  --document <path>    writes the confirmed document
   board  --out <file.html>    draws the present result as a wall of sticky notes (needs no --execution-id); \`run\` does it by itself
@@ -27,7 +27,7 @@ for (let i = 0; i < rest.length; i += 2) flags[rest[i].replace(/^--/, '')] = res
 const print = (value) => process.stdout.write(typeof value === 'string' ? value : `${JSON.stringify(value, null, 1)}\n`);
 
 const NEXT = {
-...Object.fromEntries(Object.entries({ split: 'the activities still have to be split into flows', find: 'the roles still have to look for events', timeline: 'the events still have to be put on the timeline', check: 'the open points still have to be compared with the requirements', discuss: 'the roles still have to discuss the open points', build: 'commands, actors and policies still have to be added', read: 'the roles still have to read the whole', amend: 'what the roles object to still has to be put right', update: 'changed activities still have to be brought up to date', probe: 'the roles still have to look at what changed and what is new' }).map(([step, why]) => [step, `run again: ${why}`])),
+...Object.fromEntries(Object.entries({ split: 'the activities still have to be split into flows', find: 'the roles still have to look for events', timeline: 'the events still have to be put on the timeline', check: 'the open points still have to be compared with the requirements', discuss: 'the roles still have to discuss the open points', build: 'commands, actors and policies still have to be added', read: 'the roles still have to read the whole', amend: 'what the roles object to still has to be put right', update: 'changed activities still have to be brought up to date', probe: 'the roles still have to look at what changed and what is new', recheck: 'what was asked still has to be compared with what came of it' }).map(([step, why]) => [step, `run again: ${why}`])),
   ask: 'return action_required / USER_DECISION_REQUIRED with an empty `questions`; the runner puts in the questions written by this command',
   confirm: 'return action_required / USER_DECISION_REQUIRED with an empty `questions`; the runner puts in the question written by this command',
   return: 'return blocked / DEPENDENCY_INCOMPLETE with `owner_stage: requirements` and `gap` below, word for word, as `dependency_gap`',

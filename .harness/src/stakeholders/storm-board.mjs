@@ -62,7 +62,7 @@ function drawFlow(flow, linkTo) {
     return from(0);
   };
   const start = note(`<div class="note start"><small>시작</small>${esc(flow.starts)}<small class="then">끝</small>${esc(flow.ends)}</div>`), main = draw(flow.paths[0], '끝', [flow.name]);
-  return `<div class="wall">${line([start, main]).html}</div>${apart.map((path) => `<section class="aside" id="${esc(linkTo(local(path)))}"><h4>${esc(path.name)}${path.each ? `<small>반복: ${esc(path.each)}</small>` : ''}</h4>${draw(path, uses.get(path.name) ? '이 부분 끝' : '끝', [path.name]).html}</section>`).join('')}`;
+  return `<div class="wall">${line([start, main]).html}</div>${apart.map((path) => `<section class="aside" id="${esc(linkTo(local(path)))}"><h4>${esc(path.name)}${path.each ? `<small>반복: ${esc(path.each)}</small>` : ''}${path.opens ? `<small>시작: ${esc(path.opens)}</small>` : ''}</h4>${draw(path, uses.get(path.name) ? '이 부분 끝' : '끝', [path.name]).html}</section>`).join('')}`;
 }
 
 export function stormBoard(storm, parts, { requirements = 'requirements.md' } = {}) {
