@@ -66,6 +66,11 @@ export function groupProblems(task, reply) {
   }
   return problems;
 }
+// A line that stands in two groups stays in the first of them that has others to go with it.
+export function settledGroups(reply) {
+  const groups = list(reply?.groups), seen = new Set();
+  return { ...reply, groups: groups.map((group) => { const rules = list(group?.rules).filter((ref) => !seen.has(ref)); if (!rules.length) return group; rules.forEach((ref) => seen.add(ref)); return { ...group, rules }; }) };
+}
 export const numberedGroups = (reply) => reply.groups.map(({ about, rules, facts, kept_by, breaks }, at) => ({ id: `G${at + 1}`, about, rules, facts, kept_by, breaks }));
 
 // What an activity of another context hands over: its values, by the names they have there. Whoever takes one uses that name and declares nothing.
@@ -92,7 +97,7 @@ export function near(items, present, words) {
 export const modelInput = (task, { context, groups = [], others = [], handed = [], present = null, open = [], left = [] } = {}) => ({
   activity: `${task.biz} ${task.name}`, context, groups,
   rule_lines: Object.fromEntries(task.lines.map((line) => [line.ref, `${line.title}: ${line.line}`])),
-  rules_kept_elsewhere: task.elsewhere, flows: task.flows, ...(present ? {} : { other_flows: list(task.others) }),
+  rules_kept_elsewhere: task.elsewhere, flows: task.flows, other_flows: present ? list(task.others).map((flow) => flow.split(' (')[0]) : list(task.others),
   models_of_other_activities: others.map((model) => ({ name: model.name, korean: model.korean, kind: model.kind, purpose: model.purpose, ...(model.from ? { from: model.from } : {}), fields: list(model.fields).map((item) => `${item.name}: ${item.type}`), ...(model.kind === 'enum' ? { values: list(model.values).map((item) => item.name) } : {}), operations: list(model.operations).map(signature) })),
   ...(handed.length ? { types_of_other_contexts: Object.fromEntries(unique(handed.map((item) => item.biz)).map((biz) => [biz, handed.filter((item) => item.biz === biz).map((item) => `${item.name} ${item.korean}: ${[...item.fields, ...list(item.values)].join(', ')}`)])) } : {}),
   ...(open.length ? { left_to_the_design: open } : {}), ...(present ? { present_model: JSON.parse(JSON.stringify(present, (key, value) => (value === null || (Array.isArray(value) && !value.length) ? undefined : value))) } : {}), ...(present && left.length ? { still_open: left.map(({ rules, at, case: situation, needs, still }) => ({ rules, at, case: still ?? situation, needs })) } : {}),
@@ -110,10 +115,12 @@ export function settled(reply, groups, others = []) {
   // One thing has one id: an id made out of the name of a model is the id that model has.
   const ids = new Map([...list(reply?.models), ...others].filter((model) => /Id$/.test(model?.identity?.name ?? '') && `${model.name}Id` !== upperFirst(model.identity.name)).map((model) => [`${model.name}Id`, upperFirst(model.identity.name)]));
   if (ids.size) reply = { ...reply, models: JSON.parse(JSON.stringify(list(reply?.models), (key, value) => (key !== 'name' && typeof value === 'string' ? value.replace(/[A-Za-z][A-Za-z0-9]*/g, (name) => ids.get(name) ?? name) : value))) };
-  const models = list(reply?.models), ownerOf = new Map(list(groups).flatMap((group) => { const owner = models.find((model) => list(model?.groups).some((item) => item?.id === group.id)); return owner ? group.rules.filter((ref) => list(owner.operations).some((operation) => allRefs(operation).includes(ref))).map((ref) => [ref, owner]) : []; }));
+  const models = [...list(reply?.models)], ownerOf = new Map(list(groups).flatMap((group) => { const owner = models.find((model) => list(model?.groups).some((item) => item?.id === group.id)); return owner ? group.rules.filter((ref) => list(owner.operations).some((operation) => allRefs(operation).includes(ref))).map((ref) => [ref, owner]) : []; }));
   const own = (model) => (ref) => !ownerOf.has(ref) || ownerOf.get(ref) === model;
   const taken = new Set(models.flatMap((model) => list(model?.operations).flatMap((operation) => list(operation?.steps))));
   const placed = new Set(every(models, allRefs).map(({ item }) => item));
+  // The word of an enum and its values say what it is for.
+  for (const [at, model] of models.entries()) if (model?.kind === 'enum' && filled(model.korean) && !filled(model.purpose)) models[at] = { ...model, purpose: `${model.korean} 구분` };
   return { ...reply, ...(reply?.no_model ? { no_model: list(reply.no_model).map((item) => ({ ...item, rules: list(item?.rules).filter((ref) => !placed.has(ref)) })).filter((item) => item.rules.length) } : {}), ...(reply?.actor_steps ? { actor_steps: list(reply.actor_steps).filter((item) => !taken.has(item?.step)) } : {}), models: models.map((model) => (list(model?.operations).length ? { ...model, operations: model.operations.map((operation) => ({ ...operation, ...(operation.rules ? { rules: operation.rules.filter(own(model)) } : {}), ...(operation.judged ? { judged: operation.judged.map((item) => ({ ...item, rules: list(item.rules).filter(own(model)) })).filter((item) => item.rules.length) } : {}) })) } : model)) };
 }
 
@@ -136,6 +143,12 @@ function patched(before, model) {
   if (!before || (model.kind && model.kind !== before.kind)) return model;
   const { drop, ...given } = model, gone = new Set(list(drop)), members = (key) => (given[key] === undefined && !before[key] ? {} : { [key]: [...list(before[key]).filter((item) => !gone.has(item.name)).map((item) => list(given[key]).find((more) => more?.name === item.name) ?? item), ...list(given[key]).filter((item) => !list(before[key]).some((old) => old.name === item?.name))] });
   return { ...before, ...given, ...members('fields'), ...members('values'), ...members('operations') };
+}
+// A message that was sent back and the correction of it, as one. `base`: the model the first one changed, when it was a change.
+export function completedReply(base, earlier, later) {
+  if (Array.isArray(later?.models) || later?.against || !earlier || earlier.against) return later;
+  const named = (key) => list(earlier[key]).filter((model) => filled(model?.name)), first = { ...earlier, ...(earlier.models ? { models: named('models') } : { changed: named('changed') }) };
+  return { ...mergedReply(mergedReply(base, first), later), answers: later.answers ?? list(earlier.answers), changed: [...list(first.changed), ...list(later.changed)], removed: [...list(earlier.removed), ...list(later.removed)] };
 }
 // What a change returns is only what changes; the rest of the model stays.
 export function mergedReply(base, reply) {

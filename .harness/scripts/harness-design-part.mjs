@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { cliContext } from '../../.harness/src/workflow/cli-context.mjs';
 import { MODEL_METHOD, acceptDesignPart, designPartStep, modelQuestion, openDesignPart, partDocument, partQuestion, staleIds } from '../../.harness/src/workflow/design-parts.mjs';
 import { recordSectionCheck } from '../../.harness/src/workflow/section-check-record.mjs';
-import { MODEL_STEPS, againstProblems, classText, contextModels, designWithModels, groupInput, groupProblems, handedTypes, keptModel, linesDigest, list, mergedReply, modelDocument, modelInput, modelProblems, modelTask, missingTypes, modelsNamed, near, numberedGroups, settled, wordsFor } from '../../.harness/src/workflow/design-model.mjs';
+import { MODEL_STEPS, againstProblems, classText, completedReply, contextModels, designWithModels, groupInput, groupProblems, handedTypes, keptModel, linesDigest, list, mergedReply, modelDocument, modelInput, modelProblems, modelTask, missingTypes, modelsNamed, near, numberedGroups, settled, settledGroups, wordsFor } from '../../.harness/src/workflow/design-model.mjs';
 import { MODEL_LOOKS, openFindings, reviewInput, reviewProblems } from '../../.harness/src/workflow/model-review.mjs';
 import { findExecutionInput } from '../../.harness/src/workflow/execution-input.mjs';
 import { runRoles } from '../../.harness/src/stakeholders/run-roles.mjs';
@@ -126,9 +126,9 @@ async function models({ root, planSetId, home, storm, document, execution }) {
       if (Date.now() - started > STEP_SECONDS * 1000) return { under_way: biz, next: 'run the same command again: it goes on from here' };
       const grouped = ledger?.groups?.[biz], groups = grouped?.digest === linesDigest(wanted) ? grouped.groups : null;
       if (!groups) {
-        const done = await asks(`group-${biz}`, { guide: MODEL_METHOD, sections: ['group'], ...groupInput(wanted) }, (reply) => groupProblems(wanted, reply));
+        const done = await asks(`group-${biz}`, { guide: MODEL_METHOD, sections: ['group'], ...groupInput(wanted) }, (reply) => groupProblems(wanted, settledGroups(reply)));
         if (!done.answer) return failed(done);
-        await save((before) => ({ groups: { ...before.groups, [biz]: { digest: linesDigest(wanted), groups: numberedGroups(done.answer) } } }));
+        await save((before) => ({ groups: { ...before.groups, [biz]: { digest: linesDigest(wanted), groups: numberedGroups(settledGroups(done.answer)) } } }));
         continue;
       }
       if (!draft || (draft.looked && draft.findings.length)) {
@@ -140,7 +140,7 @@ async function models({ root, planSetId, home, storm, document, execution }) {
         if (findings.length) Object.assign(input, { present_model: { ...input.present_model, models: modelsNamed(list(base.models), findings.map((item) => item.at)) }, classes: list(base.models).map(classText).join('\n\n'), findings, flows: reviewInput(wanted, [], base, { context, before: { findings } }).flows });
         const whole = (reply) => { const merged = mergedReply(change ? base : null, reply); return Array.isArray(merged?.models) ? settled(merged, groups, around) : merged; };
         const turn = draft ? `-${draft.looks + 1}` : '';
-        const done = await asks(`model-${biz}${turn}`, { guide: MODEL_METHOD, sections: change ? ['models', 'change'] : ['models'], words: wordsFor(wanted, glossary), ...input, ...(wish && !draft ? { wish } : {}) }, (reply) => (wish && !draft && reply?.against ? againstProblems(wanted, reply) : modelProblems(wanted, whole(reply), around, groups, { wish: wish ?? draft?.wish, base, handed })));
+        const done = await asks(`model-${biz}${turn}`, { guide: MODEL_METHOD, sections: change ? ['models', 'change'] : ['models'], words: wordsFor(wanted, glossary), ...input, ...(wish && !draft ? { wish } : {}) }, (reply) => (wish && !draft && reply?.against ? againstProblems(wanted, reply) : modelProblems(wanted, whole(reply), around, groups, { wish: wish ?? draft?.wish, base, handed })), (earlier, later) => completedReply(change ? base : null, earlier, later));
         if (!done.answer) return failed(done);
         if (list(done.answer.against).length && wish && !draft) return { against_the_rules: done.answer.against, next: 'no model was changed: return blocked / DEPENDENCY_INCOMPLETE with owner_stage requirements and in dependency_gap the words of the user as they are and these rules' };
         const reply = whole(done.answer), asked = [...(wish ? [{ id: 'F1', wish: true, rules: [], at: '', case: wish, needs: wish }] : []), ...(wish ? list(entry?.open).map(({ rules, at, case: situation, needs, still }, index) => ({ id: `F${index + 2}`, rules, at, case: still ?? situation, needs })) : [])];
@@ -163,20 +163,21 @@ async function models({ root, planSetId, home, storm, document, execution }) {
 }
 
 // Asks one fresh reader, through the runner of the provider, or started by the worker where there is none. Gives { answer }, or what the worker has to do.
-const asker = ({ root, execution, home }) => async (name, { guide, sections, ...input }, check) => {
+const asker = ({ root, execution, home }) => async (name, { guide, sections, ...input }, check, complete = null) => {
   const directory = join(root, '.io/runtime/executions', execution), file = join(home, `${name}.json`);
   await mkdir(home, { recursive: true });
   await writeFile(file, `${JSON.stringify({ guide, sections, ...input, job: name }, null, 1)}\n`);
-  const judge = (text) => { let answer = null; try { answer = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)); } catch { return { problems: ['the message is no JSON object'] }; } const problems = check(answer); return problems.length ? { problems } : { answer }; };
+  const judge = (text, earlier = null) => { let answer = null; try { answer = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)); } catch { return { problems: ['the message is no JSON object'] }; } if (earlier) answer = complete(earlier, answer); const problems = check(answer); return problems.length ? { problems, read: answer } : { answer }; };
   const binding = await findExecutionInput(root, execution).then(async (found) => JSON.parse(await readFile(join(root, found.path), 'utf8')).context.workspace.persona_binding ?? null).catch(() => null);
   if (binding && await loadRoleRunner(binding.provider)) {
-    let job = { name, input: file }, problems = [];
+    let job = { name, input: file }, problems = [], earlier = null;
     for (let attempt = 1; attempt <= 2; attempt += 1) {
-      const [done] = await runRoles({ jobs: [job], binding, directory, seconds: REVIEW_SECONDS }), judged = done.error ? { problems: [done.error] } : judge(done.text);
+      const [done] = await runRoles({ jobs: [job], binding, directory, seconds: REVIEW_SECONDS }), judged = done.error ? { problems: [done.error] } : judge(done.text, earlier);
       if (judged.answer) return judged;
       problems = judged.problems;
+      earlier = complete && judged.read ? judged.read : null;
       await appendFile(join(directory, 'sent-back.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), job: name, problems })}\n`);
-      job = { name, input: file, ...(done.error ? {} : { sent_back: { problems, text: done.text } }) };
+      job = { name, input: file, ...(done.error ? {} : { sent_back: { problems, text: done.text, ...(earlier ? { part: true } : {}) } }) };
     }
     return { not_answered: problems, next: 'run the same command once more; when this fails again, return failed with these reasons' };
   }

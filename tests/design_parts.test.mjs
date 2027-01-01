@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { DESIGN_PARTS_GUIDE, acceptDesignPart, designByPart, designPartStep, openDesignPart, partDocument, partQuestion, staleIds, startDesignParts } from '../.harness/src/workflow/design-parts.mjs';
-import { contextModels, designWithModels, groupProblems, handedTypes, keptModel, mergedReply, modelDocument, missingTypes, modelInput, modelProblems, modelTask, near, numberedGroups, receivedTypes, settled } from '../.harness/src/workflow/design-model.mjs';
+import { contextModels, designWithModels, groupProblems, handedTypes, keptModel, mergedReply, modelDocument, completedReply, missingTypes, modelInput, settledGroups, modelProblems, modelTask, near, numberedGroups, receivedTypes, settled } from '../.harness/src/workflow/design-model.mjs';
 import { openFindings, reviewInput, reviewProblems } from '../.harness/src/workflow/model-review.mjs';
 import { activities } from '../.harness/src/stakeholders/event-storming.mjs';
 import { checkRuleCoverage, evaluateTacticalDesignGate, readContextDesign } from '../.harness/src/workflow/domain-model-gate.mjs';
@@ -368,4 +368,15 @@ test('a correction gives only what changes, and a shared operation stays callabl
   const entry = (biz, operations) => ({ ...keptModel(modelTask(STORM, parts(), 'BIZ-01'), { models: LOANS({ ...LOAN, operations: [{ ...EXTEND, ...operations }] }) }, 'lending'), biz });
   const shown = modelDocument([entry('BIZ-01', { params: params('a', 'b') }), entry('BIZ-02', { params: params('proof'), whole: true })]);
   assert.equal(shown.match(/extend\(proof: String\)/g)?.length, 2, 'the same signature in both activities');
+});
+
+test('a message that was sent back is put right in part', () => {
+  const first = { job: 'x', models: [...LOANS({ ...LOAN, operations: [EXTEND] }), { kind: 'value' }], reactions: [] }, whole = completedReply(null, first, { changed: [{ name: 'Loan', purpose: '고침' }], reactions: [{ policy: 'P1', calls: 'Loan.extend' }] });
+  assert.deepEqual([whole.models.map((model) => model.name), whole.models[0].purpose, whole.models[0].operations.length, whole.reactions.length], [['Loan', 'LoanPeriod', 'LoanStatus'], '고침', 1, 1]);
+  const change = completedReply({ models: LOANS({ ...LOAN, operations: [EXTEND] }) }, { changed: [{ name: 'Loan', purpose: '하나' }], removed: ['LoanStatus'], answers: [{ finding: 'F1', how: '고침' }] }, { changed: [{ name: 'LoanPeriod', korean: '기간' }] });
+  assert.deepEqual([change.models.map((model) => model.name), change.models[0].purpose, change.models[1].korean, change.changed.map((model) => model.name), change.removed, change.answers.length], [['Loan', 'LoanPeriod'], '하나', '기간', ['Loan', 'LoanPeriod'], ['LoanStatus'], 1]);
+  assert.deepEqual(settledGroups({ groups: [{ rules: ['A', 'B'] }, { rules: ['B', 'C'] }] }).groups.map((group) => group.rules), [['A', 'B'], ['C']]);
+  assert.equal(settled({ models: [{ ...STATUS, purpose: undefined }] }, []).models[0].purpose, '대출 상태 구분');
+  const task = modelTask(STORM, parts(), 'BIZ-01');
+  assert.deepEqual(modelInput(task, { present: { models: [] } }).other_flows, ['BIZ-02: 반납'], 'a correction can still say where something comes from');
 });
