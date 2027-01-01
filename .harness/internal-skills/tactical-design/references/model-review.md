@@ -12,6 +12,8 @@ A rule is kept when the model as written cannot get into a state, or give a resu
 - An order (first shown, then chosen; first settled, then ended) is kept by a state or a rejection. When it runs across two models, something in the second one asks for what the first one made.
 - What must not change or get lost has no operation that changes or drops it.
 - A rule that a person or a language model judges is kept when the operation hands over what the judgement needs, or checks what came out.
+- What a rule uses and another activity made (something prepared, approved or measured in a flow of `other_flows`) comes in as a typed object, by an operation or a field. A rule that says "use what was prepared" is not kept by a list that could come from anywhere.
+- A rule has to hold in every part that speaks of it: what an operation does, what it rejects, and the `when` of the state it moves. One of them that says otherwise breaks it; an `Optional` that may be left out where the rule needs it does too.
 - Judge only this. Names, style, storage, technology, screens, and other ways to cut the model are no finding. A rule of `rules_kept_elsewhere` is kept elsewhere.
 
 ## `first`
@@ -20,16 +22,17 @@ Go through every line of `rule_lines`.
 
 - `kept`: for each line that is kept, the field or operation that keeps it, as `Model.member`, several with a comma.
 - `findings`: every other line. Lines that break for one reason are one finding. `case`: the sequence that breaks the rule, with the operations by name. `needs`: the least that has to be held, handed over or rejected. All findings now: there is no second search.
+- `from_elsewhere`: each thing a line uses that a flow of `other_flows` made: `what`, its `rules`, and in `at` the field or operation that takes it, as `Model.member`. Where nothing takes it, `at` is empty and it is a finding.
 
 `case` and `needs` are Korean, one or two short sentences.
 
 ```json
-{"job": "", "kept": {"INV-04.1": "Loan.extend"}, "findings": [{"rules": ["INV-04.2"], "at": "Loan.extend", "case": "반납한 책에 extend()를 부르면 기한이 늘어난다", "needs": "status가 RETURNED이면 거절한다"}]}
+{"job": "", "kept": {"INV-04.1": "Loan.extend"}, "findings": [{"rules": ["INV-04.2"], "at": "Loan.extend", "case": "반납한 책에 extend()를 부르면 기한이 늘어난다", "needs": "status가 RETURNED이면 거절한다"}], "from_elsewhere": [{"rules": ["INV-04.3"], "what": "회원 등급", "at": "Loan.extend"}]}
 ```
 
 ## `again`
 
-`findings` are those of the first look, `answers` what the maker says about them, `classes` the corrected model. For each finding say whether its `case` can still happen. An answer that shows that the rules do not ask for it closes it too. Raise another point only in `broken`: a rule that the correction itself broke.
+`findings` are those still open, `left_last_time` what was missing after the last correction, `answers` what the maker says about them, `classes` the corrected model, `flows` those the findings touch. For each finding say whether its `case` can still happen. An answer that shows that the rules do not ask for it closes it too. For one that stays open, `why` says in one or two short Korean sentences what can still happen and the least that is missing, so that it can be put right at once. Raise another point only in `broken`: a rule that the correction itself broke.
 
 ```json
 {"job": "", "findings": [{"id": "F1", "closed": true, "why": ""}], "broken": [{"rules": ["INV-04.1"], "at": "Loan.extend", "case": "", "needs": ""}]}

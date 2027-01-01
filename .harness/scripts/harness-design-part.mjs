@@ -5,8 +5,8 @@ import { dirname, join } from 'node:path';
 import { cliContext } from '../../.harness/src/workflow/cli-context.mjs';
 import { MODEL_METHOD, acceptDesignPart, designPartStep, modelQuestion, openDesignPart, partDocument, partQuestion, staleIds } from '../../.harness/src/workflow/design-parts.mjs';
 import { recordSectionCheck } from '../../.harness/src/workflow/section-check-record.mjs';
-import { MODEL_STEPS, contextModels, designWithModels, groupInput, groupProblems, inputText, linesDigest, numberedGroups, keptModel, modelDocument, modelInput, modelProblems, modelTask } from '../../.harness/src/workflow/design-model.mjs';
-import { openFindings, reviewInput, reviewProblems } from '../../.harness/src/workflow/model-review.mjs';
+import { MODEL_STEPS, contextModels, designWithModels, groupInput, groupProblems, inputText, linesDigest, numberedGroups, keptModel, list, modelDocument, modelInput, modelProblems, modelTask } from '../../.harness/src/workflow/design-model.mjs';
+import { MODEL_LOOKS, openFindings, reviewInput, reviewProblems } from '../../.harness/src/workflow/model-review.mjs';
 import { findExecutionInput } from '../../.harness/src/workflow/execution-input.mjs';
 import { runRoles } from '../../.harness/src/stakeholders/run-roles.mjs';
 import { loadRoleRunner } from '../../.harness/src/providers/role-runner.mjs';
@@ -97,7 +97,7 @@ async function models({ root, planSetId, home, storm, document, execution }) {
       await writeFile(file, `{\n"activity": ${JSON.stringify(input.activity)},\n"rule_lines": {\n${Object.entries(input.rule_lines).map(([ref, line]) => `${JSON.stringify(ref)}: ${JSON.stringify(line)}`).join(',\n')}\n}\n}\n`);
       return { parts: ['domain-model'], activity: biz, read: [MODEL_METHOD, file], left, next: `group the rules as step 1 of the first file says, then \`group --biz ${biz} --input <file>\`` };
     }
-    await writeFile(file, inputText(modelInput(wantedTask, { context: contextOf(biz), groups, others: await others(biz), present: before?.activities?.[biz]?.steps === MODEL_STEPS ? before.activities[biz].reply : null, open: points.filter((point) => point.startsWith(`${biz} `)) })));
+    await writeFile(file, inputText(modelInput(wantedTask, { context: contextOf(biz), groups, others: await others(biz), present: before?.activities?.[biz]?.steps === MODEL_STEPS ? before.activities[biz].reply : null, left: list(before?.activities?.[biz]?.open), open: points.filter((point) => point.startsWith(`${biz} `)) })));
     return { parts: ['domain-model'], activity: biz, read: [MODEL_METHOD, file], left, next: `make the models as step 2 of the first file says, then \`model --biz ${biz} --input <file>\`` };
   };
   const group = async (biz, input, points) => {
@@ -113,13 +113,14 @@ async function models({ root, planSetId, home, storm, document, execution }) {
     if (problems.length) { process.exitCode = 1; return { problems, next: 'correct these in the same file and run `model` again' }; }
     const entry = keptModel(wanted, reply, contextOf(biz), grouped.groups), earlier = (await readLedger(path))?.reviews?.[biz], mine = earlier?.execution === execution && earlier.digest === wanted.digest ? earlier : null;
     let open = mine?.findings ?? [];
-    if (!mine || (mine.looks === 1 && open.length)) {
+    if (!mine || (mine.looks < MODEL_LOOKS && open.length)) {
       const before = mine, models = contextModels([...(await kept()).filter((item) => item.biz !== biz && item.context === contextOf(biz)), entry]).filter((model) => entry.models.some((item) => item.name === model.name));
       const looked = await review({ root, execution, home, task: wanted, models, input: reviewInput(wanted, models, reply, { context: contextOf(biz), before }), before });
       if (!looked.answer) { process.exitCode = 1; return looked; }
+      const looks = (before?.looks ?? 0) + 1;
       open = openFindings(looked.answer, before);
-      await updateLedger(path, (now) => ({ ledger: { ...now, reviews: { ...(now?.reviews ?? {}), [biz]: { execution, digest: wanted.digest, looks: (before?.looks ?? 0) + 1, findings: open } } } }));
-      if (!before && open.length) { process.exitCode = 1; return { findings: open, next: 'the model lets these rules be broken: correct all of them at once in the same file, add `answers`, and run `model` once more' }; }
+      await updateLedger(path, (now) => ({ ledger: { ...now, reviews: { ...(now?.reviews ?? {}), [biz]: { execution, digest: wanted.digest, looks, findings: open, last: Math.max(before?.last ?? 0, ...open.map((item) => Number(item.id.slice(1)))) } } } }));
+      if (looks < MODEL_LOOKS && open.length) { process.exitCode = 1; return { findings: open, next: 'the model lets these rules be broken (`still`: what is left of one after your correction): correct all of them at once in the same file, set `answers` to what you did about these, and run `model` again' }; }
     }
     await updateLedger(path, (before) => ({ ledger: { ...before, activities: { ...(before?.activities ?? {}), [biz]: { ...entry, open } } } }));
     const { left } = await state();
@@ -130,7 +131,7 @@ async function models({ root, planSetId, home, storm, document, execution }) {
 
 // One fresh reader, through the runner of the provider, or started by the worker where there is none.
 async function review({ root, execution, home, task, models, input, before }) {
-  const directory = join(root, '.io/runtime/executions', execution), name = `review-${task.biz}${before ? '-again' : ''}`, file = join(home, `${name}.json`);
+  const directory = join(root, '.io/runtime/executions', execution), name = `review-${task.biz}${before ? `-again${before.looks > 1 ? `-${before.looks + 1}` : ''}` : ''}`, file = join(home, `${name}.json`);
   await writeFile(file, `${JSON.stringify({ ...input, job: name }, null, 1)}\n`);
   const judge = (text) => { let answer = null; try { answer = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)); } catch { return { problems: ['the message is no JSON object'] }; } const problems = reviewProblems(task, models, answer, before); return problems.length ? { problems } : { answer }; };
   const binding = await findExecutionInput(root, execution).then(async (found) => JSON.parse(await readFile(join(root, found.path), 'utf8')).context.workspace.persona_binding ?? null).catch(() => null);

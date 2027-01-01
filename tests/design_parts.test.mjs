@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { DESIGN_PARTS_GUIDE, acceptDesignPart, designByPart, designPartStep, openDesignPart, partDocument, partQuestion, staleIds, startDesignParts } from '../.harness/src/workflow/design-parts.mjs';
 import { contextModels, designWithModels, groupProblems, keptModel, modelDocument, modelProblems, modelTask, numberedGroups } from '../.harness/src/workflow/design-model.mjs';
+import { reviewProblems } from '../.harness/src/workflow/model-review.mjs';
 import { activities } from '../.harness/src/stakeholders/event-storming.mjs';
 import { evaluateTacticalDesignGate, readContextDesign } from '../.harness/src/workflow/domain-model-gate.mjs';
 import { questionContextProblems } from '../.harness/src/workflow/questions.mjs';
@@ -142,6 +143,18 @@ test('a model is a class: typed fields, signatures and states out of declared pa
   for (const text of ['Loan «Aggregate Root» 대출', 'loanId : LoanId', 'extend(days: Integer) → LoanPeriod', '거절 AlreadyExtended: 이미 연장했다', 'NEW → LENT : extend()', 'LoanStatus «Enum»']) assert.ok(view.includes(text), text);
 });
 
+test('what another activity made comes in as a typed object, and the reader says where', () => {
+  const task = modelTask(STORM, parts(), 'BIZ-01'), flow = task.others[0].split(' (')[0], made = { ...PERIOD, part_of: undefined, from: flow }, taken = (value) => modelProblems(task, { models: LOANS({ ...LOAN, operations: [EXTEND] }).map((model) => (model.name === PERIOD.name ? value : model)), reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }).join('\n');
+  assert.match(flow, /^BIZ-02: /);
+  assert.equal(taken(made), '');
+  assert.match(taken({ ...made, from: 'BIZ-09: 없는 흐름' }), /`from` is the flow of other_flows/);
+  const models = [{ ...LOAN, operations: [EXTEND] }], answer = (item, findings = []) => reviewProblems(task, models, { kept: Object.fromEntries(task.lines.map((line) => [line.ref, 'Loan.extend'])), findings, from_elsewhere: [item] }).join();
+  const line = task.lines[0].ref;
+  assert.equal(answer({ rules: [line], what: '등급', at: 'Loan.extend' }), '');
+  assert.match(answer({ rules: [line], what: '등급', at: '' }), /make it a finding/);
+  assert.equal(answer({ rules: [line], what: '등급', at: '' }, [{ rules: [line], at: 'Loan.extend', case: '아무 등급이나 쓴다', needs: '등급을 받는다' }]), '');
+});
+
 test('an operation that takes, gives and changes nothing is sent back', () => {
   const task = modelTask(STORM, parts(), 'BIZ-01'), found = (operations, more = [], states = LOAN.states) => modelProblems(task, { models: LOANS({ ...LOAN, states, operations }, ...more), reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }).join('\n');
   const service = (name, extra) => ({ name, korean: '연체 확인', kind: 'service', purpose: '연체를 본다', why: `${name}만 두 모델의 사실을 안다`, operations: [operation('look', extra)] });
@@ -197,28 +210,37 @@ test('the command makes the models of one activity after the other, and stops ea
   const asks = run('model', '--biz', 'BIZ-01', '--input', 'one.json'), given = JSON.parse(readFileSync(asks.start.input, 'utf8'));
   assert.deepEqual([asks.status, given.sections, given.placed], [1, ['first'], { 'Loan.extend': ['INV-01.1', 'INV-01.2'] }]);
   assert.match(given.classes, /extend\(days: Integer\) → LoanPeriod/);
-  read('review-BIZ-01', { kept: { 'INV-01.1': 'Loan.extend' }, findings: [] });
+  read('review-BIZ-01', { kept: { 'INV-01.1': 'Loan.extend' }, findings: [], from_elsewhere: [] });
   assert.match(run('model', '--biz', 'BIZ-01', '--input', 'one.json').start.problems.join(), /INV-01\.2 is neither in kept nor in a finding/);
-  read('review-BIZ-01', { kept: { 'INV-01.1': 'Loan.extend' }, findings: [{ rules: ['INV-01.2'], at: 'Loan.extend', case: '두 번 부르면 두 번 연장된다', needs: '연장 여부를 기억한다' }] });
+  read('review-BIZ-01', { kept: { 'INV-01.1': 'Loan.extend' }, findings: [{ rules: ['INV-01.2'], at: 'Loan.extend', case: '두 번 부르면 두 번 연장된다', needs: '연장 여부를 기억한다' }], from_elsewhere: [] });
   const found = run('model', '--biz', 'BIZ-01', '--input', 'one.json');
   assert.deepEqual([found.status, found.findings.map((item) => item.id)], [1, ['F1']]);
   assert.equal(run('pause', '--part', 'domain-model', '--partly').status, 1, 'a model with findings is not kept yet');
   const again = run('model', '--biz', 'BIZ-01', '--input', 'one.json');
   assert.deepEqual(JSON.parse(readFileSync(again.start.input, 'utf8')).sections, ['again']);
-  read('review-BIZ-01-again', { findings: [{ id: 'F1', closed: false, why: '그대로다' }], broken: [] });
+  // Each correction is looked at by a fresh reader, who sees what was left; it ends after the last look.
+  for (const [name, why] of [['again', '거절이 없다'], ['again-3', '상태가 없다']]) {
+    read(`review-BIZ-01-${name}`, { findings: [{ id: 'F1', closed: false, why }], broken: [] });
+    const left = run('model', '--biz', 'BIZ-01', '--input', 'one.json');
+    assert.deepEqual([left.status, left.findings.map((item) => item.still)], [1, [why]]);
+    const look = run('model', '--biz', 'BIZ-01', '--input', 'one.json').start.input;
+    assert.equal(JSON.parse(readFileSync(look, 'utf8')).findings[0].left_last_time, why);
+  }
+  read('review-BIZ-01-again-4', { findings: [{ id: 'F1', closed: false, why: '아직 두 번 연장된다' }], broken: [] });
   const kept = run('model', '--biz', 'BIZ-01', '--input', 'one.json');
-  assert.deepEqual([kept.status, kept.left, kept.still_open], [0, ['BIZ-02'], ['F1']], 'looked at twice, then the user sees what is left');
+  assert.deepEqual([kept.status, kept.left, kept.still_open], [0, ['BIZ-02'], ['F1']]);
+  assert.deepEqual(JSON.parse(readFileSync(run('next', '--biz', 'BIZ-01').read[1], 'utf8')).still_open.map((item) => item.case), ['아직 두 번 연장된다'], 'whoever takes it up again knows what is left');
   assert.equal(run('pause', '--part', 'domain-model').errors[0].code, 'MODEL_MISSING');
   const asked = join(root, '.io/runtime/executions/e1/issue-questions.json');
   assert.ok(!existsSync(asked));
   const paused = run('pause', '--part', 'domain-model', '--partly');
-  assert.match(readFileSync(paused.document, 'utf8'), /BIZ-01 대출[\s\S]*### 검토에서 남은 점\n\n- INV-01 \(`Loan\.extend`\): 두 번 부르면 두 번 연장된다 → 연장 여부를 기억한다/);
+  assert.match(readFileSync(paused.document, 'utf8'), /BIZ-01 대출[\s\S]*### 검토에서 남은 점\n\n- INV-01 \(`Loan\.extend`\): 아직 두 번 연장된다 → 연장 여부를 기억한다/);
   assert.deepEqual(questionContextProblems(JSON.parse(readFileSync(asked, 'utf8'))[0]), []);
   assert.ok(!existsSync(join(root, 'docs/specs/p1/tactical-design.md')), 'the design is written when every activity has its model');
   assert.match(run('model', '--biz', 'BIZ-02', '--input', 'one.json').error, /not grouped yet/);
   groupsOf('BIZ-02', 'INV-02.1');
   put('two.json', JSON.stringify({ models: [{ name: 'Loan', kind: 'aggregate', groups: [{ id: 'G1' }], operations: [operation('close', { steps: ['C1'], rules: ['INV-02.1'] })] }] }));
-  read('review-BIZ-02', { kept: { 'INV-02.1': 'Loan.close' }, findings: [] });
+  read('review-BIZ-02', { kept: { 'INV-02.1': 'Loan.close' }, findings: [], from_elsewhere: [] });
   assert.deepEqual(run('model', '--biz', 'BIZ-02', '--input', 'two.json').left, []);
   const whole = run('pause', '--part', 'domain-model');
   assert.deepEqual([whole.status, whole.errors], [0, undefined]);

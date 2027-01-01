@@ -1,5 +1,6 @@
-// A fresh reader looks once whether a model keeps its rules, and once more at what it found. After that the user sees what is left:
-// a third look would only make the rounds longer.
+// A fresh reader looks once whether a model keeps its rules; after each correction another looks only at what was still open.
+// It ends when nothing is, or after the last look, and the user sees what is left.
+export const MODEL_LOOKS = 4;
 import { classText, list, modelInput } from './design-model.mjs';
 
 export const REVIEW_GUIDE = '.harness/internal-skills/tactical-design/references/model-review.md';
@@ -8,13 +9,15 @@ const members = (models) => new Set(models.flatMap((model) => [model.identity?.n
 
 // `models`: those of this activity, joined with what other activities gave to the same ones.
 export function reviewInput(task, models, reply, { context, before = null } = {}) {
-  const { activity, rule_lines, rules_kept_elsewhere, flows } = modelInput(task, { context });
+  const { activity, rule_lines, rules_kept_elsewhere, flows, other_flows } = modelInput(task, { context });
+  // Whoever looks again needs the flows of the open points, not all.
+  const open = new Set(list(before?.findings).flatMap((item) => list(item.rules).map((ref) => ref.split('.')[0]))), touched = flows.filter((flow) => [...JSON.stringify(flow).matchAll(/"((?:INV|EX)-\d+)(?:\.\d+)?"/g)].some((match) => open.has(match[1])));
   return {
-    guide: REVIEW_GUIDE, sections: [before ? 'again' : 'first'], activity, rule_lines, rules_kept_elsewhere, flows, job: `review-${task.biz}`,
+    guide: REVIEW_GUIDE, sections: [before ? 'again' : 'first'], activity, rule_lines, rules_kept_elsewhere, flows: before && touched.length ? touched : flows, ...(before ? {} : { other_flows }), job: `review-${task.biz}`,
     classes: models.map(classText).join('\n\n'),
     placed: Object.fromEntries(list(reply.models).flatMap((model) => list(model.operations).map((operation) => [`${model.name}.${operation.name}`, [...list(operation.rules), ...list(operation.judged).flatMap((item) => list(item.rules))]])).filter(([, rules]) => rules.length)),
     runs_after_an_event: list(reply.reactions).map((item) => `${list(task.policies).find((policy) => policy.id === item.policy)?.policy ?? item.policy} → ${item.calls}`),
-    ...(before ? { findings: before.findings, answers: list(reply.answers) } : {}),
+    ...(before ? { findings: before.findings.map(({ still, ...item }) => (still ? { ...item, left_last_time: still } : item)), answers: list(reply.answers) } : {}),
   };
 }
 
@@ -26,18 +29,20 @@ const pointProblems = (name, items, task) => list(items).flatMap((item, at) => [
 export function reviewProblems(task, models, answer, before = null) {
   if (before) {
     const told = new Map(list(answer?.findings).map((item) => [item?.id, item]));
-    return [...before.findings.filter((item) => typeof told.get(item.id)?.closed !== 'boolean').map((item) => `findings misses ${item.id}: closed true or false`), ...pointProblems('broken', answer?.broken, task)];
+    return [...before.findings.filter((item) => typeof told.get(item.id)?.closed !== 'boolean').map((item) => `findings misses ${item.id}: closed true or false`), ...before.findings.filter((item) => told.get(item.id)?.closed === false && !filled(told.get(item.id).why)).map((item) => `${item.id} is not closed: say in why what can still happen and what is missing`), ...pointProblems('broken', answer?.broken, task)];
   }
   if (!Array.isArray(answer?.findings) || !answer.kept || typeof answer.kept !== 'object') return ['`kept` and `findings` are both needed; findings is [] when every rule is kept'];
+  if (!Array.isArray(answer.from_elsewhere)) return ['`from_elsewhere` is missing: each thing a rule line uses that a flow of other_flows made; [] when there is none'];
   const known = members(models), found = new Set(answer.findings.flatMap((item) => list(item?.rules)));
   return [...task.lines.filter((line) => !found.has(line.ref) && !answer.kept[line.ref]).map((line) => `${line.ref} is neither in kept nor in a finding`),
-    ...Object.entries(answer.kept).filter(([ref, at]) => !found.has(ref) && !String(at).split(',').every((name) => known.has(name.trim()))).map(([ref, at]) => `kept ${ref}: ${at} is no field or operation of the classes`), ...pointProblems('findings', answer.findings, task)];
+    ...Object.entries(answer.kept).filter(([ref, at]) => !found.has(ref) && !String(at).split(',').every((name) => known.has(name.trim()))).map(([ref, at]) => `kept ${ref}: ${at} is no field or operation of the classes`), ...pointProblems('findings', answer.findings, task),
+    ...answer.from_elsewhere.filter((item) => !list(item?.rules).length || !filled(item.what) || !(filled(item.at) ? item.at.split(',').every((name) => known.has(name.trim())) : item.rules.some((ref) => found.has(ref)))).map((item) => `from_elsewhere "${item?.what ?? ''}": needs rules, what, and in at the field or operation that takes it, as Model.member; where nothing takes it, leave at empty and make it a finding`)];
 }
 
 const numbered = (items, from = 0) => list(items).map(({ rules, at, case: situation, needs }, index) => ({ id: `F${from + index + 1}`, rules, at: at ?? '', case: situation, needs }));
 // What is open after a look: all of the first one, or what the correction left.
 export function openFindings(answer, before = null) {
   if (!before) return numbered(answer.findings);
-  const left = before.findings.filter((item) => !answer.findings.find((told) => told.id === item.id).closed);
-  return [...left, ...numbered(answer.broken, before.findings.length)];
+  const told = (item) => answer.findings.find((other) => other.id === item.id), left = before.findings.filter((item) => !told(item).closed).map((item) => ({ ...item, still: told(item).why.trim() }));
+  return [...left, ...numbered(answer.broken, Math.max(0, before.last ?? 0, ...before.findings.map((item) => Number(item.id.slice(1)))))];
 }

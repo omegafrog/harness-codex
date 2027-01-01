@@ -35,7 +35,9 @@ export function modelTask(storm, parts, biz) {
     return { id: command.id, actor: step.actor, command: step.command, information: list(step.information), rules: refs(step.rules),
       events: list(step.events).map((item) => { const event = { id: id('E'), command: command.id, event: item.event }; events.push(event); command.events.push(event.id); return { id: event.id, event: item.event, ...(item.when ? { when: item.when } : {}), ...(item.next ? { next: item.next } : {}), rules: refs(item.rules) }; }) };
   }) })) }));
-  return { biz, name: told.part.name, lines, commands, events, policies, flows, elsewhere: Object.fromEntries(elsewhere), digest: createHash('sha256').update(JSON.stringify([lines, flows])).digest('hex') };
+  // What the rest of the business does by its flows alone: a rule here may use what one of them made.
+  const others = toldFlows(storm, parts).filter((item) => item !== told && item.part.id !== biz).flatMap((item) => item.flows.map((flow) => `${item.part.id}: ${flow.name} (${flow.starts} ~ ${flow.ends})`));
+  return { biz, name: told.part.name, others, lines, commands, events, policies, flows, elsewhere: Object.fromEntries(elsewhere), digest: createHash('sha256').update(JSON.stringify([lines, flows])).digest('hex') };
 }
 
 export const MODEL_STEPS = 4; // a model made by an earlier method (rules not grouped on their own, operations that take and give nothing) is made again
@@ -67,12 +69,12 @@ export function groupProblems(task, reply) {
 export const numberedGroups = (reply) => reply.groups.map(({ about, rules, facts, kept_by, breaks }, at) => ({ id: `G${at + 1}`, about, rules, facts, kept_by, breaks }));
 
 // What the worker reads next: nothing it does not have to place or to know.
-export const modelInput = (task, { context, groups = [], others = [], present = null, open = [] } = {}) => ({
+export const modelInput = (task, { context, groups = [], others = [], present = null, open = [], left = [] } = {}) => ({
   activity: `${task.biz} ${task.name}`, context, groups,
   rule_lines: Object.fromEntries(task.lines.map((line) => [line.ref, `${line.title}: ${line.line}`])),
-  rules_kept_elsewhere: task.elsewhere, flows: task.flows,
-  models_of_other_activities: others.map((model) => ({ name: model.name, korean: model.korean, kind: model.kind, purpose: model.purpose, fields: list(model.fields).map((item) => `${item.name}: ${item.type}`), ...(model.kind === 'enum' ? { values: list(model.values).map((item) => item.name) } : {}), operations: list(model.operations).map(signature) })),
-  ...(open.length ? { left_to_the_design: open } : {}), ...(present ? { present_model: present } : {}),
+  rules_kept_elsewhere: task.elsewhere, flows: task.flows, other_flows: list(task.others),
+  models_of_other_activities: others.map((model) => ({ name: model.name, korean: model.korean, kind: model.kind, purpose: model.purpose, ...(model.from ? { from: model.from } : {}), fields: list(model.fields).map((item) => `${item.name}: ${item.type}`), ...(model.kind === 'enum' ? { values: list(model.values).map((item) => item.name) } : {}), operations: list(model.operations).map(signature) })),
+  ...(open.length ? { left_to_the_design: open } : {}), ...(present ? { present_model: present } : {}), ...(present && left.length ? { still_open: left.map(({ rules, at, case: situation, needs, still }) => ({ rules, at, case: still ?? situation, needs })) } : {}),
 });
 
 // One rule line, step or model on a line of its own: short to read, and easy to read in pieces.
@@ -106,10 +108,11 @@ export function modelProblems(task, reply, others = [], groups = null) {
       need('together', 'which rules have to hold at the same moment, and what goes wrong when they do not');
       need('instead', 'the other grouping you looked at, and why it keeps the rules worse');
     }
+    if (model.from !== undefined && !list(task.others).some((flow) => filled(model.from) && flow.startsWith(`${oneLine(model.from)} (`))) say(`${at}: \`from\` is the flow of other_flows that makes it, as "BIZ-02: <name of the flow>"`);
     if (model.kind === 'service') need('why', 'why no aggregate or value knows enough to keep the rule');
     if (['entity', 'value', 'enum'].includes(model.kind) && !earlier) {
       const owner = [...models, ...others].find((item) => item?.name === model.part_of);
-      if (owner?.kind !== 'aggregate' && !(model.kind !== 'entity' && filled(model.used_by))) say(`${at}: \`part_of\` names the aggregate it belongs to${model.kind !== 'entity' ? ', or `used_by` says which operation makes or reads it' : ''}`);
+      if (owner?.kind !== 'aggregate' && !(model.kind !== 'entity' && (filled(model.used_by) || filled(model.from)))) say(`${at}: \`part_of\` names the aggregate it belongs to${model.kind !== 'entity' ? ', or `used_by` says which operation makes or reads it' : ''}`);
       if (model.kind === 'entity' && !filled(model.identity?.name)) say(`${at}: \`identity\` needs \`name\` and \`meaning\``);
     }
     if (['aggregate', 'entity', 'value'].includes(model.kind) && !earlier && !list(model.fields).length) say(`${at}: \`fields\` is empty: name what it has to know to keep its rules`);
@@ -268,7 +271,7 @@ const width = (rows) => Math.max(0, ...rows.map((text) => text.length));
 // A model as a class: fields with types, signatures, and how its state moves.
 export function classText(model) {
   const fields = allFields(model), left = width(fields.map((item) => item.name)), right = width(fields.map((item) => item.type)), values = list(model.values), wide = width(values.map((item) => item.name));
-  return [`${model.name} «${STEREOTYPE[model.kind]}» ${oneLine(model.korean ?? '')}`.trimEnd(), ...(model.purpose ? [`  // ${oneLine(model.purpose)}`] : []),
+  return [`${model.name} «${STEREOTYPE[model.kind]}» ${oneLine(model.korean ?? '')}`.trimEnd(), ...(model.purpose ? [`  // ${oneLine(model.purpose)}`] : []), ...(model.from ? [`  // 만드는 곳: ${oneLine(model.from)}`] : []),
     ...values.map((item) => `  ${item.name.padEnd(wide)}  // ${oneLine(item.means)}`),
     ...(fields.length ? ['  필드', ...fields.map((item) => `    ${item.name.padEnd(left)} : ${item.type.padEnd(right)}  // ${oneLine(item.means)}`)] : []),
     ...(list(model.operations).length ? ['  메서드', ...model.operations.flatMap((item) => [`    ${signature(item)}`, `        // ${oneLine(item.does)}`, ...list(item.rejects).map((no) => `        거절 ${no.error}: ${oneLine(no.when)}`)])] : []),
@@ -298,7 +301,7 @@ export function modelDocument(entries) {
     }
     if (loose.length) out.push('### 여러 곳에서 쓰는 값', '', '```text', loose.map(classText).join('\n\n'), '```', '', ...loose.flatMap(operationNotes));
     if (entry.reactions.length) out.push('### 이벤트 뒤에 저절로 이어지는 일', '', ...entry.reactions.map((item) => `- ${item.policy} → \`${item.calls}\``), '');
-    if (list(entry.open).length) out.push('### 검토에서 남은 점', '', ...entry.open.map((item) => `- ${unique(item.rules.map((ref) => ref.split('.')[0])).join(', ')}${item.at ? ` (\`${item.at}\`)` : ''}: ${oneLine(item.case)} → ${oneLine(item.needs)}`), '');
+    if (list(entry.open).length) out.push('### 검토에서 남은 점', '', ...entry.open.map((item) => `- ${unique(item.rules.map((ref) => ref.split('.')[0])).join(', ')}${item.at ? ` (\`${item.at}\`)` : ''}: ${oneLine(item.still ?? item.case)} → ${oneLine(item.needs)}`), '');
     if (entry.actor_steps.length) out.push('### 모델이 알 필요 없는 커맨드', '', ...entry.actor_steps.map((item) => `- ${item.actor} — ${item.command}: ${oneLine(item.why)}`), '');
     const where = every(entry.models, (operation) => [...operation.rules, ...operation.judged.flatMap((item) => item.rules)]), rules = unique(where.map(({ item }) => `${item.rule} ${item.title}`));
     out.push('### 규칙이 들어간 곳', '', '| 규칙 | 지키는 동작 |', '|---|---|', ...rules.map((rule) => `| ${rule} | ${unique(where.filter(({ item }) => `${item.rule} ${item.title}` === rule).map(({ at }) => at)).join(', ')} |`), '');

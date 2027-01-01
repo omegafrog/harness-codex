@@ -4,7 +4,7 @@
 
 One activity at a time, in two steps. A model is what keeps rules that have to hold together. It is not a step, an event, an actor, a conversation or a table. Think each answer through and write it yourself: a script that turns the input into a reply only repeats the flows, and is sent back.
 
-Do not read `event-storming.md`, the requirements or code for it. Read `CONTEXT.md` for the words, and a rule in `requirements.md` only when its line alone is unclear.
+Do not read `event-storming.md` (but for what step 2.8 says), the requirements or code for it. Read `CONTEXT.md` for the words, and a rule in `requirements.md` only when its line alone is unclear.
 
 ## Step 1: group the rules
 
@@ -30,7 +30,7 @@ The input has your groups with their ids, and the flows with commands (`C`), eve
 5. **What fits none.** A rule that needs facts of several models and belongs to none is a service without state. Look twice: a service that decides everything leaves the models empty. A `judged` group goes to the model that hands over what the judgement needs or checks its outcome.
 6. **Operations.** One operation is one thing the model decides or changes, in its own words. It takes in `params` what it decides by and the model does not hold, and gives back what the next step needs; `void` is only for an operation that changes fields or moves a state. A service holds nothing, so it always takes and returns something. Where a judgement is left to somebody, the operation hands over what they need or takes what they made and checks it. An operation that rejects in a state does not also move on from it. Commands in several flows that need the same decision take the same operation. A command that only speaks, looks or prepares goes into `actor_steps`. A policy is an event and the operation it calls; it holds no rule of its own.
 7. **Name last**, after what is kept, with the word the business uses. A name with Manager, Processor, Data, Session or the name of an actor says the group was not understood.
-8. **Go through every flow with the models**, also where it is held up or fails and where the same request comes twice. Whatever a step needs and no model knows is missing.
+8. **Go through every flow with the models**, also where it is held up or fails and where the same request comes twice. Whatever a step needs and no model knows is missing. What a rule uses and another activity made (something prepared, approved, measured) is a declared type with its parts, taken by the operation that uses it; its `from` names the flow of `other_flows` that makes it. Read that flow in `event-storming.md` under its name when its parts are not clear from the rules.
 
 ```json
 {"models": [
@@ -58,6 +58,7 @@ The input has your groups with their ids, and the flows with commands (`C`), eve
 - What a later step depends on (the matter is settled, something was shown first, a fact is confirmed) is held by an aggregate and set by its operation, not returned and handed over again. What must not change later is told apart by type from what may.
 - Every group goes to one model, and each of its lines to the operations of that model that need it. Every command is taken by an operation or listed in `actor_steps`. The events of a command belong to the operation that takes it; only when two operations share a command, `events` of each says which it makes.
 - A model in `models_of_other_activities` is the same model here: use its `name` and `kind` and give only what this activity adds.
-- `present_model` is what was kept before: change what the user asks for, and leave the rest. When the change is about what belongs together, correct `groups` first and send them again as in step 1.
+- `from` (only what another activity makes): `"BIZ-02: <name of the flow>"`. It needs no `part_of` or `used_by`.
+- `present_model` is what was kept before: change what the user asks for and what `still_open` names, and leave the rest. A correction goes into everything that speaks of it: `does`, `rejects`, and the `when` of `states`. When the change is about what belongs together, correct `groups` first and send them again as in step 1.
 - Values are Korean and short, one fact each; names are English.
 - A type is a declared model that is no aggregate, the id of a model, also of one elsewhere (`LoanId`, `BookId`), `String`, `Integer`, `Decimal`, `Boolean`, `Instant`, `Duration`, or `List<A>`, `Set<A>`, `Map<A, B>`, `Optional<A>`, `A | B` of these; `void` when nothing is returned. The id of the model itself is a field already. No table columns, storage, calls between services or technology.
