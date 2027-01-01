@@ -481,6 +481,16 @@ function readUpdated(storm, parts, job, reply) {
   // Flows that change together are walked together, as they will stand.
   const gone = new Set(list(reply.gone).map((item) => item?.flow));
   for (const item of list(reply.gone)) if (!entry.flows.some((flow) => flow.name === item?.flow) || flows.some((flow) => flow?.name === item.flow) || !filled(item.why)) problems.push('gone: each names a present flow that flows does not change, with why');
+  // What a flow told does not vanish with it: whoever tells it from now on is handed it, or the reply says that nothing of it is business.
+  const abroad = parts.filter((other) => other !== part && known(storm, other)).flatMap((other) => storm.activities[other.id].flows.map((flow) => ({ biz: other.id, full: `${other.id}: ${flow.name}`, name: flow.name }))), handed = [];
+  for (const item of list(reply.gone)) {
+    if (!Array.isArray(item?.into)) { problems.push(`gone "${item?.flow}": into must be a list: each flow that tells from now on what this one told, with what it has to tell; [] only when it told nothing of the business`); continue; }
+    for (const { flow, what } of item.into) {
+      const own = entry.flows.some((other) => other.name === flow && other.name !== item.flow), target = abroad.find((other) => oneLine(flow).startsWith(other.full));
+      if (!filled(what) || !own && !target) problems.push(`gone "${item.flow}": into needs what, and flow as one of other_flows or of the flows here that stay`);
+      else if (target) handed.push({ biz: target.biz, text: `${target.name}: ${oneLine(what)} (${part.id} ${item.flow})` });
+    }
+  }
   const stay = entry.flows.filter((flow) => !gone.has(flow.name));
   for (const name of gone) for (const flow of stay) if (stepsOf({ ...flow, ...(flows.find((item) => item?.name === flow.name) ?? {}) }).some((step) => step.run === name || list(step.events).some((item) => item.next === name))) problems.push(`gone: ${flow.name} still leads to ${name}`);
   const together = { ...storm, activities: { ...storm.activities, [part.id]: { ...entry, flows: [...stay.map((flow) => ({ ...flow, ...flows.find((item) => item?.name === flow.name) })), ...flows.filter((flow) => !entry.flows.some((item) => item.name === flow?.name))] } } };
@@ -511,7 +521,7 @@ function readUpdated(storm, parts, job, reply) {
   const rulesOf = (flow) => ruled(part).filter((rule) => [...stepsOf(flow).flatMap(linesIn), ...flow.left_out].some((line) => line.rule === rule));
   storm.activities[part.id] = { ...entry, name: part.name, digest: part.digest, flows: next.map((flow) => ({ ...flow, rules: rulesOf(flow) })), untouched: [...list(entry.untouched).filter((item) => !untouched.some((other) => other.rule === item.rule)), ...untouched.map((item) => ({ rule: item.rule.split('.')[0], why: oneLine(item.why) }))],
     ...(!entry.positions ? { read: ruleBlocks(part) } : entry.read ? { read: looked } : {}) }; // the roles still read the whole, so nothing has to be looked at apart
-  storm.notes = storm.notes.filter((note) => note.biz !== part.id);
+  storm.notes = [...storm.notes.filter((note) => note.biz !== part.id), ...handed];
   addGaps(storm, part.id, reply.gaps);
   storm.confirmed_by = null;
   return [];

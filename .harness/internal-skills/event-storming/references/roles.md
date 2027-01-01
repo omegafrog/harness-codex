@@ -126,14 +126,14 @@ The roles read `present`, one flow; `points` is what they object to. Do each poi
 
 ## `update`
 
-The activity's rules changed (`changed`: each with its text `before` and `now`), or the user asked for `changes`. `present` holds its flows as they stand; those of `unchanged` stay. Return in `flows` only those that change, by `name`, each with only what changes in it, as `edits` says, and `starts` or `ends` when they change. A new flow comes whole in the form of `build`, with `starts` and `ends`. What now happens differently has to show in the steps. `without_step` are lines no step has yet: give each its step, or name it in `untouched`. When the flows do already what `changes` asks for, return no flow and say in `already` which flow and path does it. What is asked about our own work (which document or model to make next, when to stop) is nothing that happens in the business: it gets no flow. `gone`: a present flow that tells such work, or only what another flow tells, with why; a line of a rule that stood only there goes to the flow it belongs to.
+The activity's rules changed (`changed`: each with its text `before` and `now`), or the user asked for `changes`. `present` holds its flows as they stand; those of `unchanged` stay. Return in `flows` only those that change, by `name`, each with only what changes in it, as `edits` says, and `starts` or `ends` when they change. A new flow comes whole in the form of `build`, with `starts` and `ends`. What now happens differently has to show in the steps. `without_step` are lines no step has yet: give each its step, or name it in `untouched`. When the flows do already what `changes` asks for, return no flow and say in `already` which flow and path does it. What is asked about our own work (which document or model to make next, when to stop) is nothing that happens in the business: it gets no flow. `gone`: a present flow that tells such work, or only what another flow tells, with why, and in `into` every flow that tells it from now on with `what` it has to tell, complete enough to be done without this flow at hand (also when you think it is there already; its writer compares); `into` is `[]` only for a flow that tells our work; a line of a rule that stood only there goes to the flow it belongs to.
 
 `untouched`: changed rules after which nobody acts differently, with why. `gaps`: only what the changed rules themselves open. A change that only writes down an answer of `decided` opens nothing new; raise it only when it contradicts another rule, and name both.
 
 `beyond`: the rules of `changed` whose change says something that no `decision` of `decided` says; the roles look at those. `[]` when the changes only write down what was decided.
 
 ```json
-{"job": "", "flows": [{"name": "", "edits": [], "paths": [], "removed": [], "left_out": []}], "gone": [{"flow": "", "why": ""}], "untouched": [{"rule": "INV-01", "why": ""}], "beyond": [], "already": "", "gaps": []}
+{"job": "", "flows": [{"name": "", "edits": [], "paths": [], "removed": [], "left_out": []}], "gone": [{"flow": "", "why": "", "into": [{"flow": "BIZ-02: <name>", "what": ""}]}], "untouched": [{"rule": "INV-01", "why": ""}], "beyond": [], "already": "", "gaps": []}
 ```
 
 ## `probe`

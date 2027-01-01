@@ -336,7 +336,12 @@ test('a flow that tells our own work, or what another flow tells, can be taken o
   const { job, say } = reader(storm, parts, 'update');
   assert.deepEqual([job.input.present.map((flow) => flow.name), job.input.unchanged.map((flow) => flow.name)], [['모델 작성'], ['준비']], 'only what the wish speaks of comes whole');
   assert.match(say({ flows: [], gone: [{ flow: '없음', why: '업무가 아님' }] }), /gone: each names a present flow/);
-  assert.equal(say({ flows: [], gone: [{ flow: '모델 작성', why: '업무가 아님' }] }), '');
+  assert.match(say({ flows: [], gone: [{ flow: '모델 작성', why: '겹침' }] }), /into must be a list/);
+  assert.match(say({ flows: [], gone: [{ flow: '모델 작성', why: '겹침', into: [{ flow: 'BIZ-02: 없음', what: '보여 준다' }] }] }), /into needs what, and flow/);
+  const handed = structuredClone(storm);
+  assert.equal(reader(handed, parts, 'update').say({ flows: [], gone: [{ flow: '모델 작성', why: '겹침', into: [{ flow: 'BIZ-02: 준비', what: '준비된 경로를 쓴다' }] }] }), '');
+  assert.deepEqual([handed.notes, stormStep(handed, parts)], [[{ biz: 'BIZ-02', text: '준비: 준비된 경로를 쓴다 (BIZ-01 모델 작성)' }], 'update'], 'what the flow told reaches the one that tells it now');
+  assert.equal(say({ flows: [], gone: [{ flow: '모델 작성', why: '업무가 아님', into: [] }] }), '');
   assert.deepEqual(storm.activities['BIZ-01'].flows.map((flow) => flow.name), ['준비']);
 });
 
