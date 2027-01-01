@@ -83,11 +83,13 @@ export function wordsFor(task, glossary) {
   return String(glossary ?? '').split('\n').filter((line) => { const term = line.match(/^\s*[-*|]\s*\*\*([^*]+)\*\*/)?.[1].replace(/\(.*$/, '').trim(); return term && term.length > 1 && said.includes(term); });
 }
 
-// A rule line is kept by the model that has its group. Where another names it as well, its part in it stands in its own words; the claim goes.
-export function oneKeeper(reply, groups) {
+// What only the lists disagree on is settled here. A rule line is kept by the model that has its group. Where another names it as well, its part in it stands in its own words; the claim goes.
+// A line that moved on to another model stays there. A command an operation takes needs no reason why none does.
+export function settled(reply, groups) {
   const models = list(reply?.models), ownerOf = new Map(list(groups).flatMap((group) => { const owner = models.find((model) => list(model?.groups).some((item) => item?.id === group.id)); return owner ? group.rules.filter((ref) => list(owner.operations).some((operation) => allRefs(operation).includes(ref))).map((ref) => [ref, owner]) : []; }));
   const own = (model) => (ref) => !ownerOf.has(ref) || ownerOf.get(ref) === model;
-  return { ...reply, models: models.map((model) => (list(model?.operations).length ? { ...model, operations: model.operations.map((operation) => ({ ...operation, ...(operation.rules ? { rules: operation.rules.filter(own(model)) } : {}), ...(operation.judged ? { judged: operation.judged.map((item) => ({ ...item, rules: list(item.rules).filter(own(model)) })).filter((item) => item.rules.length) } : {}) })) } : model)) };
+  const taken = new Set(models.flatMap((model) => list(model?.operations).flatMap((operation) => list(operation?.steps))));
+  return { ...reply, ...(reply?.actor_steps ? { actor_steps: list(reply.actor_steps).filter((item) => !taken.has(item?.step)) } : {}), models: models.map((model) => (list(model?.operations).length ? { ...model, operations: model.operations.map((operation) => ({ ...operation, ...(operation.rules ? { rules: operation.rules.filter(own(model)) } : {}), ...(operation.judged ? { judged: operation.judged.map((item) => ({ ...item, rules: list(item.rules).filter(own(model)) })).filter((item) => item.rules.length) } : {}) })) } : model)) };
 }
 
 const typesOf = (model) => unique([...list(model.fields).map((item) => item.type), ...list(model.operations).flatMap((item) => [item.returns, ...list(item.params).map((param) => param.type)])].filter(filled).flatMap(namesIn));
@@ -104,7 +106,10 @@ export function modelsNamed(models, names) {
 export function mergedReply(base, reply) {
   if (!base || Array.isArray(reply?.models)) return reply;
   const gone = new Set(list(reply?.removed)), changed = list(reply?.changed), present = list(base.models);
-  return { ...base, models: [...present.filter((model) => !gone.has(model.name)).map((model) => changed.find((item) => item?.name === model.name) ?? model), ...changed.filter((model) => !present.some((item) => item.name === model?.name))],
+  // A reason given before still counts, and a model that goes is referred to by nobody.
+  const taken = (model) => { const before = present.find((item) => item.name === model?.name); return before && model.groups ? { ...model, groups: list(model.groups).map((item) => ({ ...list(before.groups).find((old) => old.id === item?.id), ...item })) } : model; };
+  const models = [...present.filter((model) => !gone.has(model.name)).map((model) => taken(changed.find((item) => item?.name === model.name) ?? model)), ...changed.filter((model) => !present.some((item) => item.name === model?.name))];
+  return { ...base, models: models.map((model) => (model?.refers ? { ...model, refers: list(model.refers).filter((item) => !gone.has(item?.model)) } : model)),
     reactions: reply?.reactions ?? base.reactions, actor_steps: reply?.actor_steps ?? base.actor_steps, answers: list(reply?.answers) };
 }
 
@@ -234,7 +239,6 @@ function groupedProblems(groups, models) {
   for (const group of groups) {
     const owners = taken.filter((item) => item.id === group.id).map((item) => item.model);
     if (owners.length !== 1) { problems.push(`${group.id} (${group.about}) is taken by ${owners.length} models; it goes to one, in its \`groups\``); continue; }
-    for (const { item, at, model } of every(models, allRefs)) if (group.rules.includes(item) && model !== owners[0].name) problems.push(`${at} keeps ${item}, which belongs to ${group.id} of ${owners[0].name}`);
   }
   for (const model of models) {
     if (list(model.groups).length > GROUPS) problems.push(`${model.name} takes ${model.groups.length} groups (${model.groups.map((item) => groups.find((group) => group.id === item?.id)?.about ?? item?.id).join(' / ')}): a model that keeps that much is several. Divide it by what each group has to know`);
@@ -277,13 +281,14 @@ export function keptModel(task, reply, context, groups = []) {
 }
 
 // The models of a context, each once: an activity that adds to a model another one declared gives only what it adds.
+const byName = (key, before, more) => [...list(before), ...list(more).filter((item) => !list(before).some((old) => old[key] === item[key]))];
 export function contextModels(entries) {
   const merged = new Map();
   for (const entry of entries) for (const model of entry.models) {
     const before = merged.get(model.name);
     const joined = (field) => { const all = [...list(before?.[field]), ...list(model[field])]; return all.filter((item, at) => all.findIndex((other) => (other.name ?? other.model ?? JSON.stringify(other)) === (item.name ?? item.model ?? JSON.stringify(item))) === at); };
     const operations = [...list(before?.operations)];
-    for (const operation of model.operations) { const at = operations.findIndex((item) => item.name === operation.name); if (at < 0) operations.push(operation); else operations[at] = { ...operations[at], rules: [...operations[at].rules, ...operation.rules], judged: [...operations[at].judged, ...operation.judged], steps: [...operations[at].steps, ...operation.steps], events: unique([...operations[at].events, ...operation.events]) }; }
+    for (const operation of model.operations) { const at = operations.findIndex((item) => item.name === operation.name); if (at < 0) operations.push(operation); else operations[at] = { ...operations[at], does: unique([operations[at].does, operation.does]).join(' / '), params: byName('name', operations[at].params, operation.params), rejects: byName('error', operations[at].rejects, operation.rejects), rules: [...operations[at].rules, ...operation.rules], judged: [...operations[at].judged, ...operation.judged], steps: [...operations[at].steps, ...operation.steps], events: unique([...operations[at].events, ...operation.events]) }; }
     merged.set(model.name, { ...model, ...before, biz: unique([...(before?.biz ?? []), entry.biz]), fields: joined('fields'), values: joined('values'), states: joined('states'), refers: joined('refers'), operations });
   }
   return [...merged.values()];

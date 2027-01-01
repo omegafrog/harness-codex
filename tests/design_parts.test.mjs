@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { DESIGN_PARTS_GUIDE, acceptDesignPart, designByPart, designPartStep, openDesignPart, partDocument, partQuestion, staleIds, startDesignParts } from '../.harness/src/workflow/design-parts.mjs';
-import { oneKeeper, contextModels, designWithModels, groupProblems, keptModel, modelDocument, modelProblems, modelTask, numberedGroups } from '../.harness/src/workflow/design-model.mjs';
+import { mergedReply, settled, contextModels, designWithModels, groupProblems, keptModel, modelDocument, modelProblems, modelTask, numberedGroups } from '../.harness/src/workflow/design-model.mjs';
 import { openFindings, reviewProblems } from '../.harness/src/workflow/model-review.mjs';
 import { activities } from '../.harness/src/stakeholders/event-storming.mjs';
 import { evaluateTacticalDesignGate, readContextDesign } from '../.harness/src/workflow/domain-model-gate.mjs';
@@ -111,8 +111,12 @@ test('a model is taken only when every rule line, command, event and policy has 
   const shared = [EXTEND, operation('refuse', { steps: ['C1'], events: ['E2'] })];
   const both = { ...good, models: LOANS({ ...LOAN, operations: shared }) };
   assert.deepEqual(modelProblems(task, both), [], 'an event no operation claims comes from the first that takes its command');
-  const twice = oneKeeper({ models: [{ name: 'Loan', groups: [{ id: 'G1' }], operations: [{ name: 'extend', rules: ['INV-01.1'] }] }, { name: 'Desk', groups: [], operations: [{ name: 'ask', rules: ['INV-01.1', 'INV-01.2'] }] }] }, [{ id: 'G1', rules: ['INV-01.1', 'INV-01.2'] }]);
+  const twice = settled({ models: [{ name: 'Loan', groups: [{ id: 'G1' }], operations: [{ name: 'extend', rules: ['INV-01.1'] }] }, { name: 'Desk', groups: [], operations: [{ name: 'ask', rules: ['INV-01.1', 'INV-01.2'] }] }] }, [{ id: 'G1', rules: ['INV-01.1', 'INV-01.2'] }]);
   assert.deepEqual(twice.models.map((model) => model.operations[0].rules), [['INV-01.1'], ['INV-01.2']], 'the model that has the group keeps the line; what only the other names stays');
+  // A correction that moves a line, drops a model and leaves out a reason given before is complete.
+  const base = { models: [{ name: 'Loan', groups: [{ id: 'G1' }, { id: 'G2', why: '동시' }], refers: [{ model: 'Desk', why: '묻는다' }], operations: [] }, { name: 'Desk', operations: [] }], actor_steps: [{ step: 'C1', why: '말만 한다' }] };
+  const moved = settled(mergedReply(base, { changed: [{ name: 'Loan', groups: [{ id: 'G1' }, { id: 'G2' }], refers: base.models[0].refers, operations: [{ name: 'extend', steps: ['C1'], rules: [] }] }], removed: ['Desk'] }), []);
+  assert.deepEqual([moved.models.length, moved.models[0].groups[1].why, moved.models[0].refers, moved.actor_steps], [1, '동시', [], []]);
   const split = { ...good, models: LOANS({ ...LOAN, operations: [{ ...EXTEND, events: ['E1'] }, shared[1]] }) };
   assert.deepEqual(modelProblems(task, split), []);
   assert.deepEqual(keptModel(task, split, 'lending').models[0].operations.map((item) => item.events), [['연장됨'], ['거절됨']]);

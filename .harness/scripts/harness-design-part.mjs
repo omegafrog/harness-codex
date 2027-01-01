@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { cliContext } from '../../.harness/src/workflow/cli-context.mjs';
 import { MODEL_METHOD, acceptDesignPart, designPartStep, modelQuestion, openDesignPart, partDocument, partQuestion, staleIds } from '../../.harness/src/workflow/design-parts.mjs';
 import { recordSectionCheck } from '../../.harness/src/workflow/section-check-record.mjs';
-import { MODEL_STEPS, classText, contextModels, designWithModels, groupInput, groupProblems, keptModel, linesDigest, list, mergedReply, modelDocument, modelInput, modelProblems, modelTask, modelsNamed, numberedGroups, oneKeeper, wordsFor } from '../../.harness/src/workflow/design-model.mjs';
+import { MODEL_STEPS, classText, contextModels, designWithModels, groupInput, groupProblems, keptModel, linesDigest, list, mergedReply, modelDocument, modelInput, modelProblems, modelTask, modelsNamed, numberedGroups, settled, wordsFor } from '../../.harness/src/workflow/design-model.mjs';
 import { MODEL_LOOKS, openFindings, reviewInput, reviewProblems } from '../../.harness/src/workflow/model-review.mjs';
 import { findExecutionInput } from '../../.harness/src/workflow/execution-input.mjs';
 import { runRoles } from '../../.harness/src/stakeholders/run-roles.mjs';
@@ -101,7 +101,9 @@ async function models({ root, planSetId, home, storm, document, execution }) {
     const failed = (answer) => { process.exitCode = 1; return answer; };
     for (;;) {
       const ledger = await readLedger(path), entry = ledger?.activities?.[biz], current = (await kept()).some((item) => item.biz === biz), around = await others(biz);
-      const draft = ledger?.drafts?.[biz]?.execution === execution && ledger.drafts[biz].digest === wanted.digest ? ledger.drafts[biz] : null;
+      const begun = ledger?.drafts?.[biz];
+      // An attempt that failed half way leaves its draft; the next one with the same words goes on from there.
+      const draft = begun?.digest === wanted.digest && (begun.execution === execution || begun.wish === wish) ? begun : null;
       if (!draft && current && (!wish || (entry.wish === wish && entry.execution === execution))) {
         const { left } = await state(), open = list(entry.open);
         return { kept: biz, ...(open.length ? { still_open: open.map((item) => item.id) } : {}), left, next: 'the user asked for more activities → `model --biz` for the next of them; some are left for later → `pause --part domain-model --partly`; none is left → `pause --part domain-model`' };
@@ -119,7 +121,7 @@ async function models({ root, planSetId, home, storm, document, execution }) {
         const input = modelInput(wanted, { context, groups, others: around, present: base, left: draft ? [] : list(entry?.open), open: points.filter((point) => point.startsWith(`${biz} `)) });
         // Who puts right what a reader found gets the models and flows it speaks of.
         if (findings.length) Object.assign(input, { present_model: { ...base, models: modelsNamed(list(base.models), findings.map((item) => item.at)) }, classes: list(base.models).map(classText).join('\n\n'), findings, flows: reviewInput(wanted, [], base, { context, before: { findings } }).flows });
-        const whole = (reply) => { const merged = mergedReply(change ? base : null, reply); return Array.isArray(merged?.models) ? oneKeeper(merged, groups) : merged; };
+        const whole = (reply) => { const merged = mergedReply(change ? base : null, reply); return Array.isArray(merged?.models) ? settled(merged, groups) : merged; };
         const turn = draft ? `-${draft.looks + 1}` : '';
         const done = await asks(`model-${biz}${turn}`, { guide: MODEL_METHOD, sections: change ? ['models', 'change'] : ['models'], words: wordsFor(wanted, glossary), ...input, ...(wish && !draft ? { wish } : {}) }, (reply) => modelProblems(wanted, whole(reply), around, groups));
         if (!done.answer) return failed(done);
