@@ -77,6 +77,11 @@ export function receivedTypes(models, handed) {
   while (words.length) { const name = words.pop(), type = handed.find((item) => item.name === name); if (type && !own.has(name) && !taken.has(name)) { taken.set(name, type); words.push(...type.fields.flatMap((field) => namesIn(field.slice(field.indexOf(':') + 1)))); } }
   return [...taken.values()];
 }
+// What an activity uses and nobody has any more, after another one dropped or renamed it.
+export function missingTypes(entries) {
+  const every = new Set(entries.flatMap((entry) => entry.models.map((model) => model.name)));
+  return entries.flatMap((entry) => [...typeWords(entry.models)].filter((name) => !every.has(name) && ![...BASIC, ...HOLDERS, 'void'].includes(name) && !/^[A-Z]\w*Id$/.test(name)).map((name) => `${entry.biz}: ${name}`));
+}
 // A correction needs the neighbours it touches, not every model of the business: those it uses, or that the words of it name.
 export function near(items, present, words) {
   const used = typeWords(list(present?.models)), names = new Set(list(present?.models).flatMap((model) => [model.name, ...list(model.refers).map((item) => item.model)])), said = String(words ?? '').replace(/\s+/g, '');
@@ -188,7 +193,7 @@ export function modelProblems(task, reply, others = [], groups = null, { wish = 
     }
   }
   if (groups) problems.push(...groupedProblems(groups, models, new Set(asideLines(reply)), (model) => (wish ? Infinity : Math.max(GROUPS, list(list(base?.models).find((item) => item.name === model.name)?.groups).length))), ...copiedProblems(task, models));
-  problems.push(...classProblems(models, others), ...hollowProblems(task, models, others));
+  problems.push(...classProblems(models, others, handed), ...hollowProblems(task, models, others));
   const lines = new Set(task.lines.map((line) => line.ref)), placed = every(models, allRefs);
   for (const { item, at } of placed) if (!lines.has(item)) say(`${at}: there is no rule line ${item}`);
   const outside = new Set(asideLines(reply));
@@ -214,8 +219,8 @@ export function modelProblems(task, reply, others = [], groups = null, { wish = 
 }
 
 // Objects, not sentences: what an aggregate holds is made of declared parts, every part is used, and its states move by its operations.
-function classProblems(models, others) {
-  const problems = [], all = [...models, ...others], kindOf = (name) => all.find((model) => model?.name === name)?.kind;
+function classProblems(models, others, handed = []) {
+  const problems = [], all = [...models, ...others], kindOf = (name) => all.find((model) => model?.name === name)?.kind ?? (handed.some((item) => item.name === name && !item.values) ? 'value' : undefined);
   const used = new Set(models.flatMap((model) => [...list(model?.fields).map((item) => item?.type), ...list(model?.operations).flatMap((operation) => [...list(operation?.params).map((item) => item?.type), operation?.returns])].flatMap(namesIn)));
   for (const model of models) {
     const fresh = !others.some((other) => other.name === model?.name), types = list(model?.fields).flatMap((item) => namesIn(item?.type));

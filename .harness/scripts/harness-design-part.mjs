@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { cliContext } from '../../.harness/src/workflow/cli-context.mjs';
 import { MODEL_METHOD, acceptDesignPart, designPartStep, modelQuestion, openDesignPart, partDocument, partQuestion, staleIds } from '../../.harness/src/workflow/design-parts.mjs';
 import { recordSectionCheck } from '../../.harness/src/workflow/section-check-record.mjs';
-import { MODEL_STEPS, againstProblems, classText, contextModels, designWithModels, groupInput, groupProblems, handedTypes, keptModel, linesDigest, list, mergedReply, modelDocument, modelInput, modelProblems, modelTask, modelsNamed, near, numberedGroups, settled, wordsFor } from '../../.harness/src/workflow/design-model.mjs';
+import { MODEL_STEPS, againstProblems, classText, contextModels, designWithModels, groupInput, groupProblems, handedTypes, keptModel, linesDigest, list, mergedReply, modelDocument, modelInput, modelProblems, modelTask, missingTypes, modelsNamed, near, numberedGroups, settled, wordsFor } from '../../.harness/src/workflow/design-model.mjs';
 import { MODEL_LOOKS, openFindings, reviewInput, reviewProblems } from '../../.harness/src/workflow/model-review.mjs';
 import { findExecutionInput } from '../../.harness/src/workflow/execution-input.mjs';
 import { runRoles } from '../../.harness/src/stakeholders/run-roles.mjs';
@@ -120,8 +120,8 @@ async function models({ root, planSetId, home, storm, document, execution }) {
       // An attempt that failed half way leaves its draft; the next one with the same words goes on from there.
       const draft = begun?.digest === wanted.digest && (begun.execution === execution || begun.wish === wish) ? begun : null;
       if (!draft && current && (!wish || (entry.wish === wish && entry.execution === execution))) {
-        const { left } = await state(), open = list(entry.open);
-        return { kept: biz, ...(open.length ? { still_open: open.map((item) => item.id) } : {}), ...(wish && entry.touched ? { touched: entry.touched } : {}), ...(list(entry.noticed).length ? { noticed: entry.noticed.map((item) => `${item.case} → ${item.needs}`) } : {}), left, next: 'the user asked for more activities → `model --biz` for the next of them; some are left for later → `pause --part domain-model --partly`; none is left → `pause --part domain-model`' };
+        const { left, seen } = await state(), open = list(entry.open), missing = missingTypes(seen).filter((item) => !item.startsWith(`${biz}:`));
+        return { kept: biz, ...(open.length ? { still_open: open.map((item) => item.id) } : {}), ...(wish && entry.touched ? { touched: entry.touched } : {}), ...(list(entry.noticed).length ? { noticed: entry.noticed.map((item) => `${item.case} → ${item.needs}`) } : {}), ...(missing.length ? { types_gone: missing } : {}), left, next: 'the user asked for more activities → `model --biz` for the next of them; some are left for later → `pause --part domain-model --partly`; none is left → `pause --part domain-model`' };
       }
       if (Date.now() - started > STEP_SECONDS * 1000) return { under_way: biz, next: 'run the same command again: it goes on from here' };
       const grouped = ledger?.groups?.[biz], groups = grouped?.digest === linesDigest(wanted) ? grouped.groups : null;
