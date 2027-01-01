@@ -291,6 +291,17 @@ test('the command makes the models of one activity after the other, and stops ea
   say({ job: look.job, findings: [{ id: 'F1', closed: true }], broken: [], noticed: [beside] });
   const shown = third(...user);
   assert.deepEqual([shown.kept, shown.touched, shown.noticed, shown.left, existsSync(join(root, '.io/runtime/executions/e3/issue-questions.json'))], ['BIZ-01', ['Loan'], ['연체를 늦게 본다 → 날짜를 받는다'], undefined, true]);
+  // An execution started after a failure goes on with the same request; a later one of its own does not.
+  const retry = (name) => { put(`.io/runtime/executions/${name}/feedback.json`, JSON.stringify({ feedback: 'The previous execution failed: x', inbound: 'The previous execution failed: x' })); const done = spawnSync(process.execPath, [script, 'model', '--biz', ...user, '--execution-id', name], { cwd: root, encoding: 'utf8' }); try { return JSON.parse(done.stdout); } catch { return done.stderr; } };
+  put('.io/runtime/executions/e3/result.json', JSON.stringify({ status: 'action_required' }));
+  assert.match(retry('e4'), /not started by a request of the user/);
+  put('.io/runtime/executions/e3/result.json', JSON.stringify({ status: 'failed' }));
+  assert.deepEqual([retry('e4').kept, retry('e4').start], ['BIZ-01', undefined], 'what is done is not done again');
+  put('.io/runtime/executions/e4/result.json', JSON.stringify({ status: 'failed' }));
+  assert.equal(retry('e5').kept, 'BIZ-01', 'also after a second failure');
+  put('.io/runtime/executions/e6/feedback.json', JSON.stringify({ inbound: words.wish, from_user: true }));
+  const anew = JSON.parse(spawnSync(process.execPath, [script, 'model', '--biz', ...user, '--execution-id', 'e6'], { cwd: root, encoding: 'utf8' }).stdout);
+  assert.equal(input(anew).wish, words.wish, 'the user asking again is a new request');
   assert.match(readFileSync(shown.document, 'utf8'), /### 요청 밖에서 보인 점\n\n- INV-01 \(`Loan\.extend`\)/);
   put('.io/runtime/stakeholders/p1/event-storming/storm.json', JSON.stringify({ ...STORM, activities: { ...STORM.activities, 'BIZ-02': { ...STORM.activities['BIZ-02'], flows: [flowOf('반납', [{ actor: '사서', command: '책을 받는다', rules: [], events: [{ event: '반납됨', rules: [] }] }])] } } }));
   assert.deepEqual(run('next').left, ['BIZ-02'], 'a flow that changed has its activity modelled again');

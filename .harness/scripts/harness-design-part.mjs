@@ -43,8 +43,8 @@ async function main() {
   const modelling = due === 'domain-model' && (command !== 'pause' || part === due) ? await models({ root, planSetId, home, storm, document, execution }) : null;
   if (command === 'model' && !modelling) throw new Error('the models are accepted already; `next` names what is due');
   if (command === 'model') {
-    const biz = modelling.named(flag('biz')), wish = flag('change') === null ? null : flag('change') === 'user' ? await wordsOfUser(root, execution) : (await readFile(flag('change'), 'utf8')).trim();
-    const made = await modelling.make(biz, wish || null, points);
+    const biz = modelling.named(flag('biz')), asked = flag('change') === 'user' ? await wordsOfUser(root, execution, join(home, 'domain-model.json')) : null, wish = asked ? asked.words : flag('change') === null ? null : (await readFile(flag('change'), 'utf8')).trim();
+    const made = await modelling.make(biz, wish || null, points, asked?.executions);
     if (!made.kept || flag('change') !== 'user') return print(made);
     const { next: _, left: __, ...done } = made;
     return print({ ...done, ...await showModels(true) });
@@ -83,11 +83,15 @@ async function main() {
   return print({ part, document: shown, next: ASK });
 }
 
-// What the user asked of this execution, as it was said.
-async function wordsOfUser(root, execution) {
-  const given = await readFile(join(root, '.io/runtime/executions', execution, 'feedback.json'), 'utf8').then(JSON.parse).catch(() => ({}));
+// What the user asked of this execution, as it was said. One that was started because the last failed goes on with the same request, and `executions` names all that worked on it.
+async function wordsOfUser(root, execution, path) {
+  const told = (name, file) => readFile(join(root, '.io/runtime/executions', name, file), 'utf8').then(JSON.parse).catch(() => ({}));
+  const keep = async (request) => { await updateLedger(path, (before) => ({ ledger: { ...before, request } })); return request; }, last = (await readLedger(path))?.request;
+  if (last?.executions.includes(execution)) return last;
+  const given = await told(execution, 'feedback.json');
+  if (!given.from_user && last && (await told(last.executions.at(-1), 'result.json')).status === 'failed') return keep({ ...last, executions: [...last.executions, execution] });
   if (!given.from_user || !given.inbound?.trim()) throw new Error('this execution was not started by a request of the user: write their words into a file and give it with --change <file>');
-  return given.inbound.trim();
+  return keep({ words: given.inbound.trim(), executions: [execution] });
 }
 
 // The models of the activities, kept beside the storming result they come from: a changed activity has to be modelled again.
@@ -110,7 +114,7 @@ async function models({ root, planSetId, home, storm, document, execution }) {
   };
   const asks = asker({ root, execution, home });
   // Groups, models and corrections are each made by somebody fresh who gets this activity alone: what one of them read is not carried into the next.
-  const make = async (biz, wish, points) => {
+  const make = async (biz, wish, points, executions = [execution]) => {
     const wanted = task(biz), context = contextOf(biz), started = Date.now(), glossary = await readFile(join(root, 'CONTEXT.md'), 'utf8').catch(() => '');
     const save = (change) => updateLedger(path, (before) => ({ ledger: { ...before, ...change(before ?? {}) } }));
     const failed = (answer) => { process.exitCode = 1; return answer; };
@@ -119,7 +123,7 @@ async function models({ root, planSetId, home, storm, document, execution }) {
       const begun = ledger?.drafts?.[biz];
       // An attempt that failed half way leaves its draft; the next one with the same words goes on from there.
       const draft = begun?.digest === wanted.digest && (begun.execution === execution || begun.wish === wish) ? begun : null;
-      if (!draft && current && (!wish || (entry.wish === wish && entry.execution === execution))) {
+      if (!draft && current && (!wish || (entry.wish === wish && executions.includes(entry.execution)))) {
         const { left, seen } = await state(), open = list(entry.open), missing = missingTypes(seen).filter((item) => !item.startsWith(`${biz}:`));
         return { kept: biz, ...(open.length ? { still_open: open.map((item) => item.id) } : {}), ...(wish && entry.touched ? { touched: entry.touched } : {}), ...(list(entry.noticed).length ? { noticed: entry.noticed.map((item) => `${item.case} → ${item.needs}`) } : {}), ...(missing.length ? { types_gone: missing } : {}), left, next: 'the user asked for more activities → `model --biz` for the next of them; some are left for later → `pause --part domain-model --partly`; none is left → `pause --part domain-model`' };
       }
