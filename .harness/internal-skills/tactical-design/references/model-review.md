@@ -23,11 +23,12 @@ Go through every line of `rule_lines`.
 - `kept`: for each line that is kept, the field or operation that keeps it, as `Model.member`, several with a comma.
 - `findings`: every other line. Lines that break for one reason are one finding. `case`: the sequence that breaks the rule, with the operations by name. `needs`: the least that has to be held, handed over or rejected. All findings now: there is no second search.
 - `from_elsewhere`: each thing a line uses that a flow of `other_flows` made: `what`, its `rules`, and in `at` the field or operation that takes it, as `Model.member`. Where nothing takes it, `at` is empty and it is a finding.
+- `unasked`: what the model still says though the business does not ask for it, usually left from an earlier decision. Go through the types, fields, `params` and rejections of `classes` and the sentences of `reasons`: each speaks of something that a line of `rule_lines`, `rules_kept_elsewhere` or a step of `flows` speaks of, in whatever words. `at`: every place that does not (`Model.member`, or the model for a reason); `what`: the thing, in Korean, once for all its places. An id, a state, or a part that only makes a rule checkable is asked for.
 
 `case` and `needs` are Korean, one or two short sentences.
 
 ```json
-{"job": "", "kept": {"INV-04.1": "Loan.extend"}, "findings": [{"rules": ["INV-04.2"], "at": "Loan.extend", "case": "반납한 책에 extend()를 부르면 기한이 늘어난다", "needs": "status가 RETURNED이면 거절한다"}], "from_elsewhere": [{"rules": ["INV-04.3"], "what": "회원 등급", "at": "Loan.extend"}]}
+{"job": "", "kept": {"INV-04.1": "Loan.extend"}, "findings": [{"rules": ["INV-04.2"], "at": "Loan.extend", "case": "반납한 책에 extend()를 부르면 기한이 늘어난다", "needs": "status가 RETURNED이면 거절한다"}], "from_elsewhere": [{"rules": ["INV-04.3"], "what": "회원 등급", "at": "Loan.extend"}], "unasked": [{"at": "Loan.extend, Deposit", "what": "보증금"}]}
 ```
 
 ## `again`

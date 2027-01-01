@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { DESIGN_PARTS_GUIDE, acceptDesignPart, designByPart, designPartStep, openDesignPart, partDocument, partQuestion, staleIds, startDesignParts } from '../.harness/src/workflow/design-parts.mjs';
 import { contextModels, designWithModels, groupProblems, keptModel, modelDocument, modelProblems, modelTask, numberedGroups } from '../.harness/src/workflow/design-model.mjs';
-import { reviewProblems } from '../.harness/src/workflow/model-review.mjs';
+import { openFindings, reviewProblems } from '../.harness/src/workflow/model-review.mjs';
 import { activities } from '../.harness/src/stakeholders/event-storming.mjs';
 import { evaluateTacticalDesignGate, readContextDesign } from '../.harness/src/workflow/domain-model-gate.mjs';
 import { questionContextProblems } from '../.harness/src/workflow/questions.mjs';
@@ -148,11 +148,19 @@ test('what another activity made comes in as a typed object, and the reader says
   assert.match(flow, /^BIZ-02: /);
   assert.equal(taken(made), '');
   assert.match(taken({ ...made, from: 'BIZ-09: 없는 흐름' }), /`from` is the flow of other_flows/);
-  const models = [{ ...LOAN, operations: [EXTEND] }], answer = (item, findings = []) => reviewProblems(task, models, { kept: Object.fromEntries(task.lines.map((line) => [line.ref, 'Loan.extend'])), findings, from_elsewhere: [item] }).join();
+  const models = [{ ...LOAN, operations: [EXTEND] }], answer = (item, findings = []) => reviewProblems(task, models, { kept: Object.fromEntries(task.lines.map((line) => [line.ref, 'Loan.extend'])), findings, from_elsewhere: [item], unasked: [] }).join();
   const line = task.lines[0].ref;
   assert.equal(answer({ rules: [line], what: '등급', at: 'Loan.extend' }), '');
   assert.match(answer({ rules: [line], what: '등급', at: '' }), /make it a finding/);
   assert.equal(answer({ rules: [line], what: '등급', at: '' }, [{ rules: [line], at: 'Loan.extend', case: '아무 등급이나 쓴다', needs: '등급을 받는다' }]), '');
+});
+
+test('what no rule asks for any more is found and goes', () => {
+  const task = modelTask(STORM, parts(), 'BIZ-01'), models = [{ ...LOAN, operations: [EXTEND] }], answer = { kept: Object.fromEntries(task.lines.map((line) => [line.ref, 'Loan.extend'])), findings: [], from_elsewhere: [] };
+  assert.match(reviewProblems(task, models, answer).join(), /`unasked` is a list/);
+  const left = { ...answer, unasked: [{ at: 'Loan.extend', what: '보증금' }] };
+  assert.deepEqual(reviewProblems(task, models, left), []);
+  assert.deepEqual(openFindings(left).map(({ id, rules, at }) => ({ id, rules, at })), [{ id: 'F1', rules: [], at: 'Loan.extend' }]);
 });
 
 test('an operation that takes, gives and changes nothing is sent back', () => {
@@ -210,9 +218,9 @@ test('the command makes the models of one activity after the other, and stops ea
   const asks = run('model', '--biz', 'BIZ-01', '--input', 'one.json'), given = JSON.parse(readFileSync(asks.start.input, 'utf8'));
   assert.deepEqual([asks.status, given.sections, given.placed], [1, ['first'], { 'Loan.extend': ['INV-01.1', 'INV-01.2'] }]);
   assert.match(given.classes, /extend\(days: Integer\) → LoanPeriod/);
-  read('review-BIZ-01', { kept: { 'INV-01.1': 'Loan.extend' }, findings: [], from_elsewhere: [] });
+  read('review-BIZ-01', { kept: { 'INV-01.1': 'Loan.extend' }, findings: [], from_elsewhere: [], unasked: [] });
   assert.match(run('model', '--biz', 'BIZ-01', '--input', 'one.json').start.problems.join(), /INV-01\.2 is neither in kept nor in a finding/);
-  read('review-BIZ-01', { kept: { 'INV-01.1': 'Loan.extend' }, findings: [{ rules: ['INV-01.2'], at: 'Loan.extend', case: '두 번 부르면 두 번 연장된다', needs: '연장 여부를 기억한다' }], from_elsewhere: [] });
+  read('review-BIZ-01', { kept: { 'INV-01.1': 'Loan.extend' }, findings: [{ rules: ['INV-01.2'], at: 'Loan.extend', case: '두 번 부르면 두 번 연장된다', needs: '연장 여부를 기억한다' }], from_elsewhere: [], unasked: [] });
   const found = run('model', '--biz', 'BIZ-01', '--input', 'one.json');
   assert.deepEqual([found.status, found.findings.map((item) => item.id)], [1, ['F1']]);
   assert.equal(run('pause', '--part', 'domain-model', '--partly').status, 1, 'a model with findings is not kept yet');
@@ -240,7 +248,7 @@ test('the command makes the models of one activity after the other, and stops ea
   assert.match(run('model', '--biz', 'BIZ-02', '--input', 'one.json').error, /not grouped yet/);
   groupsOf('BIZ-02', 'INV-02.1');
   put('two.json', JSON.stringify({ models: [{ name: 'Loan', kind: 'aggregate', groups: [{ id: 'G1' }], operations: [operation('close', { steps: ['C1'], rules: ['INV-02.1'] })] }] }));
-  read('review-BIZ-02', { kept: { 'INV-02.1': 'Loan.close' }, findings: [], from_elsewhere: [] });
+  read('review-BIZ-02', { kept: { 'INV-02.1': 'Loan.close' }, findings: [], from_elsewhere: [], unasked: [] });
   assert.deepEqual(run('model', '--biz', 'BIZ-02', '--input', 'two.json').left, []);
   const whole = run('pause', '--part', 'domain-model');
   assert.deepEqual([whole.status, whole.errors], [0, undefined]);
