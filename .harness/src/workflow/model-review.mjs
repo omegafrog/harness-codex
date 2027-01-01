@@ -1,7 +1,7 @@
 // A fresh reader looks once whether a model keeps its rules; after each correction another looks only at what was still open.
 // It ends when nothing is, or after the last look, and the user sees what is left.
 export const MODEL_LOOKS = 4;
-import { asideLines, classText, list, modelInput } from './design-model.mjs';
+import { asideLines, classText, list, modelInput, receivedTypes } from './design-model.mjs';
 
 export const REVIEW_GUIDE = '.harness/internal-skills/tactical-design/references/model-review.md';
 const filled = (value) => typeof value === 'string' && value.trim().length > 0;
@@ -9,7 +9,7 @@ const allRules = (models) => models.flatMap((model) => list(model.operations)).f
 const members = (models) => new Set(models.flatMap((model) => [model.identity?.name, ...list(model.fields).map((item) => item.name), ...list(model.operations).map((item) => item.name)].filter(Boolean).map((name) => `${model.name}.${name}`).concat(model.name)));
 
 // `models`: those of this activity, joined with what other activities gave to the same ones.
-export function reviewInput(task, models, reply, { context, before = null, others = [], changed = null } = {}) {
+export function reviewInput(task, models, reply, { context, before = null, others = [], changed = null, handed = [] } = {}) {
   const { activity, rule_lines, rules_kept_elsewhere, flows, other_flows, models_of_other_activities } = modelInput(task, { context, others });
   // Whoever looks again needs the flows of the open points, not all.
   const open = new Set(list(before?.findings).flatMap((item) => list(item.rules)).concat(before && changed ? allRules(changed) : []).map((ref) => ref.split('.')[0])), touched = flows.filter((flow) => [...JSON.stringify(flow).matchAll(/"((?:INV|EX)-\d+)(?:\.\d+)?"/g)].some((match) => open.has(match[1])));
@@ -18,6 +18,7 @@ export function reviewInput(task, models, reply, { context, before = null, other
     classes: models.map(classText).join('\n\n'),
     placed: Object.fromEntries(list(reply.models).flatMap((model) => list(model.operations).map((operation) => [`${model.name}.${operation.name}`, [...list(operation.rules), ...list(operation.judged).flatMap((item) => list(item.rules))]])).filter(([, rules]) => rules.length)),
     ...(list(reply.no_model).length ? { no_model: reply.no_model } : {}),
+    ...(handed.length ? { types_of_other_contexts: receivedTypes(list(reply.models), handed).concat(handed).filter((item, at, all) => all.findIndex((other) => other.name === item.name && other.biz === item.biz) === at).map((item) => `${item.biz} ${item.name} ${item.korean}: ${[...item.fields, ...list(item.values)].join(', ')}`) } : {}),
     runs_after_an_event: list(reply.reactions).map((item) => `${list(task.policies).find((policy) => policy.id === item.policy)?.policy ?? item.policy} → ${item.calls}`),
     ...(before ? { findings: before.findings.map(({ still, ...item }) => (still ? { ...item, left_last_time: still } : item)), answers: list(reply.answers) } : {}),
   };
@@ -50,6 +51,6 @@ const numbered = (items, from = 0) => list(items).map(({ rules, at, case: situat
 export function openFindings(answer, before = null) {
   // What nothing asks for any more goes the same way as a broken rule.
   if (!before) return numbered([...answer.findings, ...list(answer.unasked).map(({ at, what }) => ({ rules: [], at, case: `요구사항과 흐름에 없는 내용이다: ${what}`, needs: '이것을 말하는 필드, 인자, 타입, 설명을 모두 뺀다' }))]);
-  const told = (item) => answer.findings.find((other) => other.id === item.id), left = before.findings.filter((item) => !told(item).closed).map((item) => ({ ...item, still: told(item).why.trim() }));
+  const told = (item) => answer.findings.find((other) => other.id === item.id), left = before.findings.filter((item) => !told(item).closed).map((item) => ({ ...item, ...(item.wish && filled(told(item).at) ? { at: told(item).at } : {}), still: told(item).why.trim() }));
   return [...left, ...numbered(answer.broken, Math.max(0, before.last ?? 0, ...before.findings.map((item) => Number(item.id.slice(1)))))];
 }
