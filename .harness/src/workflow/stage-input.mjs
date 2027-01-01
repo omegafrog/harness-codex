@@ -1353,7 +1353,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (Array.isArray(answer)) await writeFile(paths.files.answers, JSON.stringify(answer, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   if (interruptedAnswers) await copyFile(interruptedAnswers, paths.files.answers).catch((error) => { if (error.code !== 'ENOENT') throw error; });
   if (earlierFeedback) await writeFile(earlierFeedback.path, earlierFeedback.text);
-  if (feedback !== null) await writeFile(paths.files.feedback, JSON.stringify({ feedback, inbound: inboundFeedback, ...(input.context.reopen_scope ? { reopen_scope: input.context.reopen_scope } : {}) }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  if (feedback !== null) await writeFile(paths.files.feedback, JSON.stringify({ feedback, inbound: inboundFeedback, ...(userRevision && inboundFeedback !== RERUN_FEEDBACK ? { from_user: true } : {}), ...(input.context.reopen_scope ? { reopen_scope: input.context.reopen_scope } : {}) }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   const storedInput = storedStageInput(input);
   return { input: storedInput, path, session_directory: taskSession, execution_directory: paths.directory, ...(answer !== null ? { answer } : {}) };
 }

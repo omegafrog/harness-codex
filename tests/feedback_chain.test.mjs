@@ -85,3 +85,14 @@ test('event storming is told why it runs and what the user said, and only where 
   assert.doesNotMatch(out, /Upstream changed|previous attempt failed/);
   assert.equal(await briefFeedback({ root, entry: null, inbound: 'Go on.', full: 'Go on.', path: '/x' }), 'Go on.');
 });
+
+test('a retry of a failed user request gets the request itself, not only the text of the runner', async () => {
+  store('r-1', { feedback: 'x', inbound: '이미 끝난 부탁', from_user: true });
+  store('r-2', { feedback: 'x', inbound: '두 곳만 고치고 멈춰', from_user: true });
+  store('r-3', { feedback: 'x', inbound: 'Do the whole stage now.' });
+  const entry = { execution_id: 'r-3', status: 'failed', attempts: [{ execution_id: 'r-1', status: 'waiting', code: 'USER_DECISION_REQUIRED' }, { execution_id: 'r-2', status: 'failed' }] };
+  const out = await briefFeedback({ root, entry, inbound: 'Do the whole stage now.', full: 'more', path: '/x' });
+  assert.match(out, /nothing beyond it[\s\S]*<user_words>\n두 곳만 고치고 멈춰\n<\/user_words>/);
+  assert.equal(out.split('두 곳만').length, 2);
+  assert.doesNotMatch(out, /이미 끝난 부탁/);
+});

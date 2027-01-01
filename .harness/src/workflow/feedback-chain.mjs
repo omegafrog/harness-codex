@@ -13,10 +13,11 @@ const isCompleted = (attempt) => attempt?.status === 'completed' && (attempt.cod
 // Event storming and the design that goes part by part read their state from their own records, so what the runner wrote about earlier attempts tells its worker nothing.
 // It gets the reason of this attempt, what the user said since it last asked, and the path of the rest.
 export async function briefFeedback({ root, entry, inbound, full, path }) {
-  const { feedback } = await composeFeedbackChain({ root, entry, feedback: inbound, scope: null, recorded: true });
+  const { feedback, asked } = await composeFeedbackChain({ root, entry, feedback: inbound, scope: null, recorded: true });
   const own = inbound.length > CHAIN_NEWEST_CAP ? `${inbound.slice(0, CHAIN_NEWEST_CAP)}... (trimmed)` : inbound;
-  const words = [...new Set(userWordsIn(feedback))].filter((text) => !own.includes(text)).map(saidByUser);
-  return [own, ...(words.length ? [`The user said before:\n${words.join('\n')}`] : []), ...(full.trim() === own.trim() ? [] : [`Runner text about earlier attempts and changed documents is in ${path}. The commands of this stage tell what is left to do; you do not need it.`])].join('\n\n');
+  const open = asked.filter((text) => !own.includes(text)), words = [...new Set(userWordsIn(feedback))].filter((text) => !own.includes(text) && !open.includes(text)).map(saidByUser);
+  // A request that failed on the way is still the whole job: a retry text that speaks of the stage does not widen it.
+  return [own, ...(open.length ? [`The user asked for the following, newest first, and no attempt has finished it. Do this and nothing beyond it, also where the text above speaks of the whole stage:\n${open.map(saidByUser).join('\n')}`] : []), ...(words.length ? [`The user said before:\n${words.join('\n')}`] : []), ...(full.trim() === own.trim() ? [] : [`Runner text about earlier attempts and changed documents is in ${path}. The commands of this stage tell what is left to do; you do not need it.`])].join('\n\n');
 }
 
 // Unresolved reasons of a stage: the inbound feedback and reopen scope of every earlier attempt since its last completed attempt.
@@ -32,7 +33,7 @@ export async function composeFeedbackChain({ root, entry, feedback, scope, recor
     if (!chain.some((c) => c.execution_id === attempt.execution_id)) chain.push(attempt);
   }
   const seen = new Set([String(feedback ?? '').trim()]);
-  const lines = [];
+  const lines = [], asked = [];
   let scopeOut = scope ?? null;
   let used = 0;
   let rerun = feedback === RERUN_FEEDBACK;
@@ -40,7 +41,8 @@ export async function composeFeedbackChain({ root, entry, feedback, scope, recor
     const file = stageExecutionPaths(root, attempt.execution_id).files.feedback;
     const stored = JSON.parse(await readFile(file, 'utf8').catch(() => 'null'));
     if (!stored) continue;
-    const inbound = String(stored.inbound ?? stored.feedback ?? '');
+    const given = String(stored.inbound ?? stored.feedback ?? ''), inbound = stored.from_user && !userWordsIn(given).length ? saidByUser(given) : given;
+    if (stored.from_user) asked.push(...userWordsIn(inbound).filter((words) => !asked.includes(words)));
     if (inbound === RERUN_FEEDBACK) { rerun = true; continue; }
     const ended = rerun && inbound.startsWith(REWIND_NOTE), said = ended ? userWordsIn(inbound) : [];
     if (ended && !said.length) continue;
@@ -56,9 +58,9 @@ export async function composeFeedbackChain({ root, entry, feedback, scope, recor
     used += Math.min(text.length, room);
     lines.push(`- Attempt ${attempt.execution_id} (${attempt.status}${attempt.code ? ` / ${attempt.code}` : ''}) was given:\n${shown}`);
   }
-  if (!lines.length && scopeOut === scope) return { feedback, scope };
+  if (!lines.length && scopeOut === scope) return { feedback, scope, asked };
   const added = scopeOut && scopeOut !== scope && !feedback.includes(scopeFeedback(scopeOut)) ? `\n\n${scopeFeedback(scopeOut)}` : '';
   const body = lines.length ? `\n\nUnresolved earlier feedback of this stage (attempts since its last completed attempt, newest first). Resolve these too:\n${lines.join('\n')}` : '';
-  return { feedback: `${feedback}${body}${added}`, scope: scopeOut };
+  return { feedback: `${feedback}${body}${added}`, scope: scopeOut, asked };
 }
 
