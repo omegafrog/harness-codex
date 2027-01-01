@@ -123,7 +123,8 @@ const every = (models, pick) => models.flatMap((model) => list(model.operations)
 const allRefs = (operation) => [...list(operation.rules), ...list(operation.judged).flatMap((item) => list(item?.rules))];
 
 // Every reason the model cannot be taken, all at once. `others`: models of other activities in the same context, by the same names.
-export function modelProblems(task, reply, others = [], groups = null) {
+// `wish`: what the user asked for; `base`: the model before. How much one model takes is a default: the user may join more, and it stays so.
+export function modelProblems(task, reply, others = [], groups = null, { wish = null, base = null } = {}) {
   const problems = [], say = (text) => problems.push(text), models = list(reply?.models), actors = unique(task.commands.map((item) => item.actor));
   if (!models.length) return ['`models` is empty'];
   const known = new Map(others.map((model) => [model.name, model])), names = models.map((model) => model?.name), declared = new Set([...names, ...known.keys()]);
@@ -166,7 +167,7 @@ export function modelProblems(task, reply, others = [], groups = null) {
       for (const item of list(operation?.judged)) if (!list(item?.rules).length || !filled(item?.by) || !filled(item?.how)) say(`${at}.${operation?.name}: each of \`judged\` needs \`rules\`, \`by\` and \`how\`: what the model hands over before, or checks after, so that the rule is kept`);
     }
   }
-  if (groups) problems.push(...groupedProblems(groups, models, new Set(asideLines(reply))), ...copiedProblems(task, models));
+  if (groups) problems.push(...groupedProblems(groups, models, new Set(asideLines(reply)), (model) => (wish ? Infinity : Math.max(GROUPS, list(list(base?.models).find((item) => item.name === model.name)?.groups).length))), ...copiedProblems(task, models));
   problems.push(...classProblems(models, others), ...hollowProblems(task, models, others));
   const lines = new Set(task.lines.map((line) => line.ref)), placed = every(models, allRefs);
   for (const { item, at } of placed) if (!lines.has(item)) say(`${at}: there is no rule line ${item}`);
@@ -241,7 +242,7 @@ function hollowProblems(task, models, others) {
 }
 
 // Each group goes to one model as a whole. A model that takes a second one says what makes them one: apart is the rule, together the exception.
-function groupedProblems(groups, models, outside) {
+function groupedProblems(groups, models, outside, most) {
   const problems = [], taken = models.flatMap((model) => list(model.groups).map((item) => ({ model, id: item?.id, why: item?.why })));
   for (const { model, id } of taken) if (!groups.some((group) => group.id === id)) problems.push(`${model.name}: there is no group ${id}`);
   for (const group of groups) {
@@ -250,7 +251,7 @@ function groupedProblems(groups, models, outside) {
     if (owners.length !== 1) { problems.push(`${group.id} (${group.about}) is taken by ${owners.length} models; it goes to one, in its \`groups\``); continue; }
   }
   for (const model of models) {
-    if (list(model.groups).length > GROUPS) problems.push(`${model.name} takes ${model.groups.length} groups (${model.groups.map((item) => groups.find((group) => group.id === item?.id)?.about ?? item?.id).join(' / ')}): a model that keeps that much is several. Divide it by what each group has to know`);
+    if (list(model.groups).length > most(model)) problems.push(`${model.name} takes ${model.groups.length} groups (${model.groups.map((item) => groups.find((group) => group.id === item?.id)?.about ?? item?.id).join(' / ')}): a model that keeps that much is several. Divide it by what each group has to know`);
     const both = unique(list(model.operations).flatMap((operation) => list(operation.rules)).filter((ref) => list(model.operations).some((operation) => list(operation.judged).some((item) => list(item?.rules).includes(ref)))));
     if (both.length) problems.push(`${model.name}: ${both.join(', ')} stand in \`rules\` and in \`judged\`: either the model can tell by what it holds, or somebody judges it`);
   }

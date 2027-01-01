@@ -123,7 +123,7 @@ async function models({ root, planSetId, home, storm, document, execution }) {
         if (findings.length) Object.assign(input, { present_model: { ...base, models: modelsNamed(list(base.models), findings.map((item) => item.at)) }, classes: list(base.models).map(classText).join('\n\n'), findings, flows: reviewInput(wanted, [], base, { context, before: { findings } }).flows });
         const whole = (reply) => { const merged = mergedReply(change ? base : null, reply); return Array.isArray(merged?.models) ? settled(merged, groups, around) : merged; };
         const turn = draft ? `-${draft.looks + 1}` : '';
-        const done = await asks(`model-${biz}${turn}`, { guide: MODEL_METHOD, sections: change ? ['models', 'change'] : ['models'], words: wordsFor(wanted, glossary), ...input, ...(wish && !draft ? { wish } : {}) }, (reply) => modelProblems(wanted, whole(reply), around, groups));
+        const done = await asks(`model-${biz}${turn}`, { guide: MODEL_METHOD, sections: change ? ['models', 'change'] : ['models'], words: wordsFor(wanted, glossary), ...input, ...(wish && !draft ? { wish } : {}) }, (reply) => modelProblems(wanted, whole(reply), around, groups, { wish: wish ?? draft?.wish, base }));
         if (!done.answer) return failed(done);
         const reply = whole(done.answer), asked = [...(wish ? [{ id: 'F1', rules: [], at: '', case: wish, needs: wish }] : []), ...(wish ? list(entry?.open).map(({ rules, at, case: situation, needs, still }, index) => ({ id: `F${index + 2}`, rules, at, case: still ?? situation, needs })) : [])];
         // A wish on a model that was read before is looked at for itself, not the whole model once more.

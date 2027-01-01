@@ -303,6 +303,14 @@ test('the last check of the design asks for no owner of a rule that stands outsi
   assert.match(missing([{ ...contexts[0], outside: [] }]), /INV-02/);
 });
 
+test('the user may join more into one model than the maker would', () => {
+  const task = modelTask(STORM, parts(), 'BIZ-01'), groups = ['G1', 'G2', 'G3', 'G4'].map((id) => ({ id, about: id, rules: [] }));
+  const reply = { models: LOANS({ ...LOAN, groups: groups.map(({ id }) => ({ id, why: '동시' })), operations: [EXTEND] }) }, limit = (given) => /takes 4 groups/.test(modelProblems(task, reply, [], groups, given).join('\n'));
+  assert.equal(limit(), true);
+  assert.equal(limit({ wish: '하나로 합쳐 줘' }), false);
+  assert.equal(limit({ base: reply }), false, 'a later correction does not take it apart');
+});
+
 test('one thing has one id', () => {
   const copy = { ...PERIOD, fields: [...PERIOD.fields, { name: 'of', type: 'Optional<LendingId>', means: '대출' }] }, models = [{ ...LOAN, name: 'Lending', operations: [] }, copy];
   assert.equal(settled({ models }, []).models[1].fields.at(-1).type, 'Optional<LoanId>');
