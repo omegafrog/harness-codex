@@ -335,15 +335,42 @@ test('what the user asks for is written without losing what nobody spoke of, and
   assert.equal(say({ flows: [opened, { name: trial.name, edits: [{ path: '실험', from: 2, remove: 1, steps: [] }] }], dropped: [{ what: '준비', why: '기다리지 않는다' }] }), '', ready.name);
   assert.match(stormDocument(storm, parts), /#### 한도 입력\n\n- 시작: 관리자가 한도를 정하기로 함/);
   assert.equal(stormStep(storm, parts), 'recheck');
-  const jobs = stormJobs(storm, parts, 'recheck', cards), look = (points) => recordStormReply(storm, parts, jobs[0], JSON.stringify({ job: 'recheck-flows', points })).join('\n');
+  const jobs = stormJobs(storm, parts, 'recheck', cards), look = (points, fixes = []) => recordStormReply(storm, parts, jobs[0], JSON.stringify({ job: 'recheck-flows', points, fixes })).join('\n');
   assert.equal(jobs.length, 1);
   assert.deepEqual([jobs[0].input.asked, jobs[0].input.dropped], [[{ biz: 'BIZ-01', text: '준비와 실험: 한도는 기다리지 않는다', at: ['등록한다'] }], [{ biz: 'BIZ-01', what: '준비', why: '기다리지 않는다' }]]);
   assert.match(jobs[0].input.pictures[0].picture, /# 한도 입력 \(begins: 관리자가/);
   assert.match(look([{ flow: '없음', problem: 'a', should: 'b' }]), /each of points needs biz/);
-  assert.equal(look([{ flow: '실험', problem: '준비를 안 거침', should: '거친다' }]), '');
-  assert.deepEqual(stormJobs(storm, parts, stormStep(storm, parts), cards).map((item) => [item.name, item.input.changes.map((change) => change.text)]), [['update-BIZ-01', ['실험: 준비를 안 거침 → 거친다']]]);
-  assert.equal(reader(storm, parts, 'update').say({ flows: [{ name: '실험', edits: [{ path: '실험', from: 2, remove: 0, steps: [{ run: '준비' }] }] }] }), '');
-  assert.equal(stormStep(storm, parts), 'confirm', 'what the comparison asked for is not compared again');
+  const point = { flow: '실험', problem: '준비를 안 거침', should: '거친다' }, put = (steps) => [{ biz: 'BIZ-01', flows: [{ name: '실험', edits: [{ path: '실험', from: 2, remove: 0, steps }] }] }];
+  const before = structuredClone(storm);
+  assert.match(look([point], put([{ run: '없는 길' }])), /is no path here/);
+  assert.match(look([], put([{ run: '준비' }])), /each for an activity one of points names/);
+  assert.deepEqual(storm, before, 'an answer that is sent back changes nothing');
+  assert.equal(look([point], put([{ run: '준비' }])), '');
+  assert.deepEqual(storm.activities['BIZ-01'].flows.at(-1).paths[0].steps.map((step) => step.run ?? step.command), ['실험한다', '준비']);
+  // What the reader put right is read by a fresh one, and only that.
+  assert.equal(stormStep(storm, parts), 'recheck');
+  const again = stormJobs(storm, parts, 'recheck', cards)[0].input;
+  assert.deepEqual([again.asked.map((item) => item.text), again.pictures.length], [['실험: 준비를 안 거침 → 거친다'], 1]);
+  // It comes to an end, and what nobody read after the last change is said when the user confirms.
+  const gone = structuredClone(storm), replaced = put([{ run: '준비' }]); Object.assign(replaced[0].flows[0].edits[0], { from: 1, remove: 1, steps: [command('해 본다', [['해 봄']])] });
+  assert.deepEqual(recordStormReply(gone, parts, jobs[0], JSON.stringify({ job: 'recheck-flows', points: [point], fixes: replaced })), []);
+  assert.deepEqual(gone.dropped, [{ biz: 'BIZ-01', what: '실험이 끝남', why: '실험: 준비를 안 거침 → 거친다' }], 'the next reader sees what went away');
+  const same = put([{ policy: '다시 청할 때마다 이어 간다', rules: [] }, { run: '준비' }]), third = structuredClone(storm);
+  assert.match(look([point], same), /Name the lines that say so/);
+  assert.equal(look([point], put([{ run: '준비' }])), '');
+  assert.equal(stormStep(storm, parts), 'recheck');
+  assert.equal(look([point], put([{ run: '준비' }])), '');
+  assert.equal(stormStep(storm, parts), 'confirm');
+  assert.match(JSON.stringify(stormQuestions(storm, parts, 'x', 'd.md')), /다시 확인하지 않은 흐름: BIZ-01 실험/);
+  // What a reader cannot put right goes to the writer.
+  assert.equal(recordStormReply(third, parts, jobs[0], JSON.stringify({ job: 'recheck-flows', points: [point] })).join(), '');
+  assert.deepEqual(stormJobs(third, parts, stormStep(third, parts), cards).map((item) => [item.name, item.input.changes.map((change) => change.text)]), [['update-BIZ-01', ['실험: 준비를 안 거침 → 거친다']]]);
+  // A reaction the user asked for needs no rule line, and a path left early counts as stopped.
+  const resume = { name: '재개', each: '', steps: [{ policy: '다시 청할 때마다 이어 간다', rules: [] }, command('이어 간다', [['이어짐', '끝'], ['못 이음', '끝']].map(([event, next]) => [event, next]), {}), { run: '준비' }] };
+  for (const item of resume.steps[1].events) Object.assign(item, { next: item.event === '못 이음' ? '끝' : '', when: item.event });
+  assert.equal(reader(third, parts, 'update').say({ flows: [{ name: '실험', paths: [resume] }], done: [{ change: 'C1', at: ['다시 청할 때마다 이어 간다'] }] }), '');
+  assert.deepEqual(third.activities['BIZ-01'].flows.at(-1).paths.at(-1).steps[1].events.map((item) => item.next), ['', '중단']);
+  assert.equal(stormStep(third, parts), 'recheck');
 });
 
 test('what reaches an activity while it is being written is still done', () => {

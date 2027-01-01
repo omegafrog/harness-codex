@@ -174,7 +174,7 @@ const walkText = (part, flow) => { const { name, starts, ends, paths, left_out }
   return [`## ${name}`, `${starts} ~ ${ends}`, ...paths.flatMap((path) => [`# ${path.name}${path.each ? ` (each: ${path.each})` : ''}${path.opens ? ` (begins: ${path.opens})` : ''}`, ...path.steps.flatMap((step, at) => [`${at + 1}. ${told(step)}${about(step)}`, ...list(step.events).map((item) => `- ${item.event}${item.when ? ` (${item.when})` : ''}${list(item.rules).length ? ` [${item.rules.join(', ')}]` : ''}${item.next ? ` → ${item.next}` : ''}`)])]), ...[...new Set(left_out.map((item) => item.why))].map((why) => `left out: ${left_out.filter((item) => item.why === why).map((item) => item.line).join(', ')}: ${why}`)].join('\n'); };
 
 // The sections of the guide a reader needs besides the one of its own task.
-const FORMS = { split: ['words'], find: ['words', 'gaps'], check: ['gaps'], timeline: ['words', 'gaps'], build: ['words', 'gaps'], read: ['words'], amend: ['words', 'build', 'edits', 'gaps'], update: ['words', 'build', 'edits', 'gaps'], probe: ['words', 'read', 'gaps'], recheck: ['words', 'read'] };
+const FORMS = { split: ['words'], find: ['words', 'gaps'], check: ['gaps'], timeline: ['words', 'gaps'], build: ['words', 'gaps'], read: ['words'], amend: ['words', 'build', 'edits', 'gaps'], update: ['words', 'build', 'edits', 'gaps'], probe: ['words', 'read', 'gaps'], recheck: ['words', 'read', 'build', 'edits'] };
 // [{ name, input }]: every job of the step that has no accepted answer yet. What other calls get too stands before `job` and
 // goes out as a message of its own; one role goes through all activities before the next, so that a call that has ended can be reused.
 export const stormJobs = (storm, parts, step, cards) => jobsOf(storm, parts, step, cards).map(({ name, input: { guide, task, ...input } }) => ({ name, input: { guide, task, sections: [task, ...list(FORMS[task])], ...input } }));
@@ -361,6 +361,8 @@ function flowProblems(storm, parts, part, name, reply, names) {
   const paths = list(reply.paths), own = paths.map((path) => path?.name), problems = [], lines = nameable(parts, part, flowsOf(storm, part).find((flow) => flow.name === name) ?? {}), refs = new Set(lines.flatMap((line) => [line.ref, line.rule]));
   if (own[0] !== name) problems.push(`the first of paths must be named "${name}"`);
   if (own.some((item) => !filled(item)) || new Set(own).size !== own.length || own.slice(1).some((item) => names.includes(item))) problems.push('each path needs a name of its own');
+  // A reaction the user asked for in so many words stands on no rule line yet.
+  const wished = new Set(list(storm.wished));
   const outside = elsewhere(storm, parts, part), reaches = (target) => own.includes(target) || names.includes(target) || outside.includes(target), led = new Set(), given = new Map();
   const known = (at, items) => list(items).filter((ref) => !refs.has(ref) && !/^AC-\d+/.test(ref)).map((ref) => `${at}: ${ref} is no key of a rule line`); // a completion condition named here does no harm
   for (const path of paths) {
@@ -374,7 +376,7 @@ function flowProblems(storm, parts, part, name, reply, names) {
       problems.push(...known(here, linesIn(step)));
       if (step.run) { led.add(step.run); if (!reaches(step.run)) problems.push(`${here}: "${step.run}" is no path here, no flow of flows and none of other_flows`); }
       if (step.policy) {
-        if (!list(step.rules).length) problems.push(`${here}: a policy is a reaction the business decided. Name the lines that say so, or leave it out`);
+        if (!list(step.rules).length && !wished.has(oneLine(step.policy))) problems.push(`${here}: a policy is a reaction the business decided. Name the lines that say so, or leave it out`);
         if (!steps[at + 1]?.command && !steps[at + 1]?.run) problems.push(`${here}: the command the policy gives has to follow it, or a run of the path that begins with it`);
       }
       if (step.hotspot && ![...list(reply.gaps), ...storm.gaps.filter((gap) => !gap.decision)].some((gap) => oneLine(gap?.case) === oneLine(step.hotspot))) problems.push(`${here}: a hotspot is the case of a gap in gaps, in the same words; what is settled is told as steps`);
@@ -490,7 +492,9 @@ function shownWhole(part, entry, flow) {
   const before = entry.flows.find((item) => item.name === flow?.name);
   if (!before) return { flow, problems: [] };
   const present = shownFlow(part, before), next = changedFlow(present, flow);
-  return { flow: { ...outline(present), ...flow, paths: next.paths, left_out: next.left_out }, problems: next.problems };
+  // Left early means stopped: no reason to have the whole written again. Whoever looks at it next sees it so.
+  const ended = (path) => ({ ...path, steps: list(path?.steps).map((step, at, all) => (all[at + 1] && step?.events ? { ...step, events: list(step.events).map((item) => (item?.next === END ? { ...item, next: STOP } : item)) } : step)) });
+  return { flow: { ...outline(present), ...flow, paths: next.paths.map(ended), left_out: next.left_out }, problems: next.problems };
 }
 
 function readUpdated(storm, parts, job, reply) {
@@ -509,19 +513,22 @@ function readUpdated(storm, parts, job, reply) {
       else if (target) handed.push(...what.map((one) => ({ biz: target.biz, text: `${target.name}: ${one} (${part.id} ${item.flow})` })));
     }
   }
-  const stay = entry.flows.filter((flow) => !gone.has(flow.name));
+  const stay = entry.flows.filter((flow) => !gone.has(flow.name)), wished = [...new Set([...list(storm.wished), ...list(reply.done).flatMap((item) => list(item?.at)).map(oneLine)])];
   for (const name of gone) for (const flow of stay) if (stepsOf({ ...flow, ...(flows.find((item) => item?.name === flow.name) ?? {}) }).some((step) => step.run === name || list(step.events).some((item) => item.next === name))) problems.push(`gone: ${flow.name} still leads to ${name}`);
-  const together = { ...storm, activities: { ...storm.activities, [part.id]: { ...entry, flows: [...stay.map((flow) => ({ ...flow, ...flows.find((item) => item?.name === flow.name) })), ...flows.filter((flow) => !entry.flows.some((item) => item.name === flow?.name))] } } };
+  const together = { ...storm, wished, activities: { ...storm.activities, [part.id]: { ...entry, flows: [...stay.map((flow) => ({ ...flow, ...flows.find((item) => item?.name === flow.name) })), ...flows.filter((flow) => !entry.flows.some((item) => item.name === flow?.name))] } } };
   for (const flow of flows) {
     if (!['name', 'starts', 'ends'].every((field) => filled(flow?.[field]))) problems.push('each of flows needs name, starts and ends');
     else problems.push(...flowProblems(together, parts, part, flow.name, { ...flow, gaps: list(reply.gaps) }, names).map((text) => `${flow.name}: ${text}`));
   }
   // What nobody asked to take away stays: an event that stands nowhere in the activity any more, and a flow that is no longer run.
   const told = new Set(together.activities[part.id].flows.flatMap((flow) => list(flow.paths)).flatMap((path) => list(path?.steps)).flatMap((step) => list(step?.events).map((item) => oneLine(item?.event)))), dropped = list(reply.dropped).filter((item) => filled(item?.what) && filled(item?.why));
-  const lost = flows.flatMap((flow) => {
+  const absent = flows.flatMap((flow) => {
     const before = entry.flows.find((item) => item.name === flow?.name), named = new Set(list(flow?.paths).map((path) => path?.name));
     return before ? [...eventsOf([before]).filter((event) => !told.has(event)), ...leads(before.paths).filter((name) => !gone.has(name) && !named.has(name) && !leads(list(flow.paths)).includes(name))].map((what) => ({ flow: flow.name, what })) : [];
   }).filter(({ what }) => !dropped.some((item) => oneLine(item.what) === what));
+  // What a reader who puts right did not name is shown to the next one, not sent back.
+  if (filled(reply.because)) dropped.push(...absent.map(({ what }) => ({ what, why: reply.because })));
+  const lost = filled(reply.because) ? [] : absent;
   if (lost.length) problems.push(`Gone without a word: ${lost.map((item) => `${item.flow}: "${item.what}"`).join('; ')}. Keep the step that had it, or name it in dropped with why changes or changed asks for that`);
   if (!Array.isArray(reply.gaps)) problems.push('gaps must be a list, [] when nothing new is open');
   // Each thing asked is shown in the words of a step: a list done in part looked like one that was done.
@@ -551,10 +558,13 @@ function readUpdated(storm, parts, job, reply) {
   if (Array.isArray(reply.beyond) && decided(storm, part).length) for (const { rule, now } of changed) if (!beyond.includes(rule)) { if (now) looked[rule] = now; else delete looked[rule]; }
   if (loose.length) return [`No step has ${loose.map((line) => `${line.ref} "${line.line}"`).join('; ')}: return the flow it belongs to with it, or name it in untouched with why`];
   const rulesOf = (flow) => ruled(part).filter((rule) => [...stepsOf(flow).flatMap(linesIn), ...flow.left_out].some((line) => line.rule === rule));
+  const bare = next.flatMap(stepsOf).filter((step) => step.policy && !list(step.rules).length).map((step) => step.policy);
+  if (bare.length || list(storm.wished).length) storm.wished = [...new Set([...list(storm.wished), ...bare])];
   storm.activities[part.id] = { ...entry, name: part.name, digest: part.digest, flows: next.map((flow) => ({ ...flow, rules: rulesOf(flow) })), untouched: [...list(entry.untouched).filter((item) => !untouched.some((other) => other.rule === item.rule)), ...untouched.map((item) => ({ rule: item.rule.split('.')[0], why: oneLine(item.why) }))],
     ...(!entry.positions ? { read: ruleBlocks(part) } : entry.read ? { read: looked } : {}) }; // the roles still read the whole, so nothing has to be looked at apart
   // What was asked is compared once with what came of it; what that comparison asks for is not compared again.
   const again = taken.length > 0 && taken.every((note) => note.checked);
+  if (!again) delete storm.unlooked;
   storm.asked = [...list(storm.asked), ...taken.flatMap((note, at) => (note.checked ? [] : [{ biz: note.biz, text: note.text, at: list(shown.get(`C${at + 1}`)?.at), ...(filled(shown.get(`C${at + 1}`)?.why) ? { why: oneLine(shown.get(`C${at + 1}`).why) } : {}) }]))];
   if (!again) storm.dropped = [...list(storm.dropped), ...dropped.map((item) => ({ biz: part.id, what: oneLine(item.what), why: oneLine(item.why) })), ...list(reply.gone).map((item) => ({ biz: part.id, what: item.flow, why: oneLine(item.why) }))];
   storm.notes = [...storm.notes.filter((note) => !taken.includes(note)), ...handed.map((note) => (again ? { ...note, checked: true } : note))];
@@ -607,15 +617,38 @@ function readProbed(storm, parts, job, reply) {
   return [];
 }
 
-// One reader compares what was asked with what came of it. What is still missing is asked of the writers once more.
+// One reader compares what was asked with what came of it and puts right itself what is missing. A fresh one then looks at
+// only that, so that what was written last has been read by someone else. What the last look changes is told to the user.
+const LOOKS = 3;
 function readRechecked(storm, parts, job, reply) {
-  if (!Array.isArray(reply.points)) return ['points must be a list, [] when everything asked came out and nothing else was lost'];
+  if (!Array.isArray(reply.points) || !Array.isArray(reply.fixes ?? [])) return ['points and fixes must be lists, [] when everything asked came out and nothing else was lost'];
   const shown = retoldFlows(storm, parts), points = reply.points.map((point) => ({ ...point, biz: shown.find(({ flows }) => flows.some((flow) => flow.name === oneLine(point?.flow).replace(/^BIZ-\d+: /, '')))?.part.id ?? point?.biz }));
-  const wrong = points.filter((point) => !parts.some((part) => part.id === point.biz && known(storm, part)) || !['flow', 'problem', 'should'].every((field) => filled(point[field])));
-  if (wrong.length) return [`each of points needs biz, one of ${parts.map((part) => part.id).join(', ')}, flow, problem and should`];
-  storm.notes.push(...points.map(({ biz, flow, problem, should }) => ({ biz, text: oneLine(`${flow}: ${problem} → ${should}`), checked: true })));
-  for (const { flows } of shown) for (const flow of flows) delete flow.retold;
-  delete storm.asked; delete storm.dropped;
+  const has = (biz) => parts.some((part) => part.id === biz && known(storm, part)), fixes = list(reply.fixes).filter((fix) => list(fix?.flows).length);
+  if (points.some((point) => !has(point.biz) || !['flow', 'problem', 'should'].every((field) => filled(point[field])))) return [`each of points needs biz, one of ${parts.map((part) => part.id).join(', ')}, flow, problem and should`];
+  const loose = fixes.filter((fix) => !points.some((point) => point.biz === fix.biz));
+  if (loose.length || new Set(fixes.map((fix) => fix.biz)).size !== fixes.length) return ['fixes: one per activity, each for an activity one of points names'];
+  const next = structuredClone(storm), looks = (storm.looks ?? 0) + 1, notes = points.map(({ biz, flow, problem, should }) => ({ biz, text: oneLine(`${flow}: ${problem} → ${should}`) }));
+  for (const { flows } of retoldFlows(next, parts)) for (const flow of flows) delete flow.retold;
+  for (const key of ['asked', 'dropped', 'looks', 'unlooked']) delete next[key];
+  const problems = [];
+  for (const fix of fixes) {
+    const own = notes.filter((note) => note.biz === fix.biz);
+    next.notes = [...next.notes.filter((note) => !note.given), ...own.map((note) => ({ ...note, given: true }))];
+    problems.push(...readUpdated(next, parts, `update-${fix.biz}`, { flows: fix.flows, dropped: fix.dropped, because: own.map((note) => note.text).join(' / '), done: own.map((note, at) => ({ change: `C${at + 1}`, why: note.text })), untouched: [], beyond: [], gaps: [] }));
+  }
+  if (problems.length) return problems;
+  const fixed = (note) => fixes.some((fix) => fix.biz === note.biz);
+  next.notes = [...next.notes, ...notes.filter((note) => !fixed(note))];
+  next.asked = notes.filter(fixed);
+  if (notes.length) next.looks = looks;
+  if (looks >= LOOKS) {
+    next.unlooked = notes;
+    for (const entry of Object.values(next.activities)) for (const flow of entry.flows) delete flow.retold;
+    for (const key of ['asked', 'dropped', 'looks']) delete next[key];
+    next.notes = next.notes.map((note) => (notes.some((item) => item.text === note.text) ? { ...note, checked: true } : note));
+  }
+  for (const key of Object.keys(storm)) delete storm[key];
+  Object.assign(storm, next);
   return [];
 }
 
@@ -736,7 +769,7 @@ export function stormQuestions(storm, parts, executionId, documentPath, boardPat
   if (!open.length) {
     const left = refusals(storm), flows = parts.flatMap((part) => known(storm, part)?.flows ?? []), steps = flows.flatMap(stepsOf);
     const totals = { events: new Set(eventsOf(flows)).size, commands: steps.filter((step) => step.command).length, policies: steps.filter((step) => step.policy).length };
-    return [{ question_id: id(), title: `이벤트 스토밍 결과로 다음 순서를 진행할까요? 문서: ${documentPath}${boardPath ? ` 포스트잇 보드: ${boardPath}` : ''}`, context: { settled_rules: [`업무 ${Object.keys(storm.activities).length}개, 흐름 ${flows.length}개: 이벤트 ${totals.events}개, 커맨드 ${totals.commands}개, 정책 ${totals.policies}개`, ...left.slice(0, left.length > 2 ? 1 : 2).map((item) => short(`따르지 않은 지적 (${item.biz}) ${item.by}: ${item.problem} → ${item.answer}`)), ...(left.length > 2 ? [`따르지 않은 지적이 ${left.length - 1}개 더 있습니다. 검토 기록에 모두 있습니다.`] : [])], why_now: '도메인 모델을 이 결과로 만들기 때문에 먼저 확인받습니다.' }, options: [
+    return [{ question_id: id(), title: `이벤트 스토밍 결과로 다음 순서를 진행할까요? 문서: ${documentPath}${boardPath ? ` 포스트잇 보드: ${boardPath}` : ''}`, context: { settled_rules: [`업무 ${Object.keys(storm.activities).length}개, 흐름 ${flows.length}개: 이벤트 ${totals.events}개, 커맨드 ${totals.commands}개, 정책 ${totals.policies}개`, ...(list(storm.unlooked).length ? [short(`마지막에 고쳐 다시 확인하지 않은 흐름: ${[...new Set(storm.unlooked.map((note) => `${note.biz} ${note.text.split(': ')[0]}`))].join(', ')}`)] : []), ...left.slice(0, left.length > 2 ? 1 : 2).map((item) => short(`따르지 않은 지적 (${item.biz}) ${item.by}: ${item.problem} → ${item.answer}`)), ...(left.length > 2 ? [`따르지 않은 지적이 ${left.length - 1}개 더 있습니다. 검토 기록에 모두 있습니다.`] : [])], why_now: '도메인 모델을 이 결과로 만들기 때문에 먼저 확인받습니다.' }, options: [
       { id: 'go_on', label: '이 결과로 도메인 모델 진행', consequence: '이벤트, 커맨드, 정책을 확정하고 도메인 모델부터 설계합니다.', effect: '전술 설계의 다음 순서가 시작됩니다.', example: '커맨드마다 그것을 처리할 모델을 정합니다.', ...shared },
       { id: 'change_first', label: '바꿀 업무를 지정하고 결과를 다시 보기', consequence: '지정한 업무만 고친 뒤 결과를 다시 보여줍니다.', effect: '지정한 업무의 이벤트만 바뀝니다.', example: '빠진 이벤트나 이름을 업무와 함께 적습니다.', ...shared },
     ], recommended_option_id: 'go_on', rationale: '요구사항의 모든 규칙이 흐름의 단계에 붙었거나, 붙지 않은 이유가 문서에 있습니다.', decision_kind: null }];

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Runs event storming over the approved requirements step by step and keeps its state; see .harness/internal-skills/event-storming/GUIDE.md.
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cliContext } from '../../.harness/src/workflow/cli-context.mjs';
@@ -115,6 +115,8 @@ async function main() {
       for (const job of done) {
         const found = job.error ? [job.error] : await record(job, job.text);
         delete problems[job.name];
+        // Why an answer was sent back can be read afterwards.
+        if (found.length) await appendFile(join(directory, 'sent-back.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), job: job.name, problems: found })}\n`);
         if (!found.length) judge(job.name, found);
         if (found.length) { problems[job.name] = found; if (job.error || !judge(job.name, found)) again.push({ name: job.name, input: job.input, ...(job.error ? {} : { sent_back: { problems: found, text: job.text } }) }); }
       }
