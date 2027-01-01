@@ -3,10 +3,11 @@
 import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { cliContext } from '../../.harness/src/workflow/cli-context.mjs';
-import { MODEL_METHOD, acceptDesignPart, designPartStep, modelQuestion, openDesignPart, partDocument, partQuestion, staleIds } from '../../.harness/src/workflow/design-parts.mjs';
+import { MODEL_METHOD, acceptDesignPart, aggregateQuestion, designPartStep, modelQuestion, openDesignPart, partDocument, partQuestion, staleIds } from '../../.harness/src/workflow/design-parts.mjs';
 import { recordSectionCheck } from '../../.harness/src/workflow/section-check-record.mjs';
 import { MODEL_STEPS, againstProblems, classText, completedReply, contextModels, designWithModels, groupInput, groupProblems, handedTypes, keeperInput, keepersOf, keptModel, askedKeepers, reliedOn, linesDigest, list, mergedReply, modelDocument, modelInput, modelProblems, modelTask, missingTypes, modelsNamed, near, numberedGroups, settled, settledGroups, wordsFor } from '../../.harness/src/workflow/design-model.mjs';
 import { MODEL_LOOKS, openFindings, reviewInput, reviewProblems } from '../../.harness/src/workflow/model-review.mjs';
+import { AGGREGATE_GUIDE, AGGREGATE_LOOKS, AGGREGATE_PART, aggregateDocument, aggregateInput, aggregateProblems, changedActivities, contextFacts, mergedDecision, modelChanges, readingProblems, stillOpen } from '../../.harness/src/workflow/aggregate-design.mjs';
 import { findExecutionInput } from '../../.harness/src/workflow/execution-input.mjs';
 import { runRoles } from '../../.harness/src/stakeholders/run-roles.mjs';
 import { loadRoleRunner } from '../../.harness/src/providers/role-runner.mjs';
@@ -19,6 +20,8 @@ import { sectionErrors } from './harness-check.mjs';
 const USAGE = `Usage: harness-design-part.mjs <command> --execution-id <the execution id of your assignment>
   next   [--biz <BIZ-nn>]         names the part to do now and what to read for it
   model  --biz <BIZ-nn or name> [--change user|<file>]  has the model of an activity made, compared with the rules and put right; --change: the words of the user about a model that is there, the word user takes them from the assignment and pauses right after
+  aggregates --context <id> [--change user|<file>]  has the models of a context divided into aggregates, and that compared with the rules and put right
+  apply                           has the models follow the aggregates the user accepted
   pause  --part <part> [--partly] checks the part and writes the question that shows it to the user; --partly: activities are left
   accept --part <part> [--whole]  records that the user goes on; --whole: to the end without another stop
 `;
@@ -31,17 +34,34 @@ const print = (value) => process.stdout.write(typeof value === 'string' ? value 
 
 async function main() {
   const root = process.cwd(), planSetId = command ? cliContext(root).plan_set_id : null, execution = flag('execution-id'), part = flag('part');
-  if (!['next', 'model', 'pause', 'accept'].includes(command) || !planSetId) return print(USAGE);
+  if (!['next', 'model', 'aggregates', 'apply', 'pause', 'accept'].includes(command) || !planSetId) return print(USAGE);
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(execution ?? '')) throw new Error('--execution-id <the execution id of your assignment> is required');
   const questions = join(root, '.io/runtime/executions', execution, QUESTIONS_FILE);
   if (command === 'accept') {
+    if (part === 'aggregate-design') { const due = (await readLedger(join(root, '.io/runtime/stakeholders', planSetId, 'domain-model.json')))?.aggregates ?? {}, wait = Object.entries(due).filter(([, item]) => item.changes?.some((biz) => !item.applied?.includes(biz))).map(([id]) => id); if (wait.length) throw new Error(`the models do not follow the aggregates of ${wait.join(', ')} yet: run \`apply\` until it says applied, then accept`); }
     acceptDesignPart(root, planSetId, part, { whole: rest.includes('--whole') });
     await rm(questions, { force: true });
   }
   const document = (name) => readFile(join(root, 'docs/specs', planSetId, name), 'utf8').catch(() => ''), home = join(root, '.io/runtime/stakeholders', planSetId);
   const storm = await readLedger(join(home, 'event-storming/storm.json')), points = designPoints(storm), due = openDesignPart(root, planSetId);
-  const modelling = due === 'domain-model' && (command !== 'pause' || part === due) ? await models({ root, planSetId, home, storm, document, execution }) : null;
+  const modelling = ['domain-model', 'aggregate-design'].includes(due) && (command !== 'pause' || part === due) ? await models({ root, planSetId, home, storm, document, execution }) : null;
   if (command === 'model' && !modelling) throw new Error('the models are accepted already; `next` names what is due');
+  if (['aggregates', 'apply'].includes(command) && due !== 'aggregate-design') throw new Error(`${due ?? 'no part'} is due; run next`);
+  if (due === 'aggregate-design' && command !== 'model') {
+    if (command === 'apply') return print(await modelling.apply(points));
+    if (command === 'aggregates') {
+      const asked = flag('change') === 'user' ? await wordsOfUser(root, execution, join(home, 'domain-model.json')) : null, wish = asked?.words ?? (flag('change') === null ? null : (await readFile(flag('change'), 'utf8')).trim());
+      return print(await modelling.divide(flag('context'), wish || null));
+    }
+    const { parts, left } = await modelling.divided();
+    if (command !== 'pause') return print({ parts: ['aggregate-design'], left, next: left.length ? `run \`aggregates --context ${left[0]}\` until it says divided. Read nothing for it` : 'every context is divided: `pause --part aggregate-design`' });
+    if (part !== due) throw new Error(`${part} is not the part to stop after; run next`);
+    if (left.length && !(rest.includes('--partly') && parts.length)) { process.exitCode = 1; return print({ errors: [{ code: 'AGGREGATES_MISSING', why: `not divided yet: ${left.join(', ')}`, fix: 'divide them (`next`), or --partly when the user asked to see some first' }] }); }
+    const view = join(home, 'aggregates.md');
+    await writeFile(view, aggregateDocument(parts));
+    await writeFile(questions, `${JSON.stringify(left.length ? aggregateQuestion(execution, parts.map((item) => item.context), left, view) : partQuestion(execution, 'aggregate-design', view), null, 1)}\n`);
+    return print({ part: 'aggregate-design', document: view, next: ASK });
+  }
   if (command === 'model') {
     const biz = modelling.named(flag('biz')), asked = flag('change') === 'user' ? await wordsOfUser(root, execution, join(home, 'domain-model.json')) : null, wish = asked ? asked.words : flag('change') === null ? null : (await readFile(flag('change'), 'utf8')).trim();
     const made = await modelling.make(biz, wish || null, points, asked?.executions);
@@ -165,11 +185,57 @@ async function models({ root, planSetId, home, storm, document, execution }) {
       }
     }
   };
-  return { state, next, make, named };
+  // The aggregates of each context, decided over all its activities at once.
+  const grounds = async (context) => { const entries = (await kept()).filter((item) => item.context === context); return { entries, facts: contextFacts(entries) }; };
+  const divided = async () => {
+    const all = (await readLedger(path))?.aggregates ?? {}, ids = [...contexts].filter(([, items]) => items.some((biz) => order.includes(biz))).map(([id]) => id), parts = [], left = [];
+    for (const context of ids) { const item = all[context]; if (!item?.decision || item.draft) { left.push(context); continue; } const { entries, facts } = await grounds(context); if (item.digest !== facts.digest && !item.applied?.length) left.push(context); else parts.push({ context, entries: item.seen?.entries ?? entries, facts: item.seen ? contextFacts(item.seen.entries) : facts, decision: item.decision, open: item.open }); }
+    return { parts, left };
+  };
+  const divide = async (context, wish) => {
+    const ids = [...contexts.keys()];
+    if (!ids.includes(context)) throw new Error(`--context takes one of: ${ids.join(', ')}`);
+    const { entries, facts } = await grounds(context), missing = (contexts.get(context) ?? []).filter((biz) => order.includes(biz) && !entries.some((entry) => entry.biz === biz)), started = Date.now();
+    if (missing.length) throw new Error(`no model yet for ${missing.join(', ')}`);
+    const save = (item) => updateLedger(path, (before) => ({ ledger: { ...before, aggregates: { ...before?.aggregates, [context]: item } } })), failed = (answer) => { process.exitCode = 1; return answer; };
+    for (;;) {
+      const item = (await readLedger(path))?.aggregates?.[context], now = item?.digest === facts.digest ? item : null;
+      if (now?.decision && !now.draft && (!wish || now.wish === wish)) return { divided: context, aggregates: now.decision.aggregates.length, ...(now.open.length ? { still_open: now.open.map((one) => one.id) } : {}), left: (await divided()).left, next: 'more contexts were asked for → `aggregates --context` for the next of `left`; some are for later → `pause --part aggregate-design --partly`; none is left → `pause --part aggregate-design`' };
+      if (Date.now() - started > STEP_SECONDS * 1000) return { under_way: context, next: 'run the same command again: it goes on from here' };
+      const again = now?.draft ? now : now?.decision ? { ...now, draft: true, looked: true, looks: 1, findings: [{ id: 'F1', wish, rules: [], at: '', case: wish, needs: wish }, ...now.open.map((one, at) => ({ ...one, id: `F${at + 2}` }))], wish } : null;
+      if (!again || again.looked) {
+        const turn = again ? again.looks + 1 : 1, whole = (reply) => mergedDecision(again?.decision ?? null, reply);
+        const done = await asks(`aggregates-${context}${again ? `-${turn}` : ''}`, { guide: AGGREGATE_GUIDE, sections: again ? ['make', 'change'] : ['make'], ...aggregateInput(context, entries, facts, again ? { decision: again.decision, findings: again.findings } : {}), ...(wish && !again ? { wish } : {}) }, (reply) => aggregateProblems(facts, whole(reply)), (earlier, later) => (Array.isArray(later?.aggregates) ? later : mergedDecision(whole(earlier), { ...later, changed: later?.changed ?? {} })), AGGREGATE_PART);
+        if (!done.answer) return failed(done);
+        const { answers = [], ...decision } = whole(done.answer);
+        await save({ digest: facts.digest, execution, wish: again?.wish ?? wish ?? null, decision: { aggregates: decision.aggregates, others: list(decision.others), between: list(decision.between) }, answers, draft: true, looked: false, looks: again?.looks ?? 0, findings: again?.findings ?? [], last: Math.max(again?.last ?? 0, ...(again?.findings ?? []).map((one) => Number(one.id.slice(1)))), open: [] });
+        continue;
+      }
+      const before = now.looks ? now.findings : null;
+      const done = await asks(`aggregates-review-${context}${before ? `-${now.looks + 1}` : ''}`, { guide: AGGREGATE_GUIDE, sections: ['review'], ...aggregateInput(context, entries, facts, { decision: now.decision, findings: before ?? [], answers: before ? now.answers : [] }) }, (answer) => readingProblems(facts, answer, before));
+      if (!done.answer) return failed(done);
+      const open = stillOpen(done.answer, before, now.last), looks = now.looks + 1, end = !open.length || looks >= AGGREGATE_LOOKS;
+      await save(end ? { digest: facts.digest, execution, wish: now.wish, decision: now.decision, open, looks, changes: changedActivities(entries, facts, now.decision), applied: [], seen: { entries: entries.map(({ reply: _, ...entry }) => entry) } } : { ...now, looked: true, looks, findings: open });
+    }
+  };
+  // The models follow what the user accepted, one activity after the other.
+  const apply = async (points) => {
+    for (const [context, item] of Object.entries((await readLedger(path))?.aggregates ?? {})) for (const biz of list(item.changes).filter((one) => !list(item.applied).includes(one))) {
+      const wish = modelChanges(item.seen.entries, contextFacts(item.seen.entries), item.decision, biz), made = await make(biz, wish, points);
+      if (!made.kept) return made;
+      await updateLedger(path, (before) => ({ ledger: { ...before, aggregates: { ...before.aggregates, [context]: { ...before.aggregates[context], applied: [...list(before.aggregates[context].applied), biz] } } } }));
+      return { under_way: context, done: biz, ...(made.still_open ? { still_open: made.still_open } : {}), next: 'run `apply` again: it goes on with the next activity' };
+    }
+    const seen = await kept(), target = join(root, 'docs/specs', planSetId, 'tactical-design.md');
+    await writeFile(target, designWithModels(await document('tactical-design.md'), seen, planSetId));
+    await writeFile(join(home, 'domain-model.md'), modelDocument(seen));
+    return { applied: true, written: target, next: 'every model follows its aggregate: `accept --part aggregate-design`' };
+  };
+  return { state, next, make, named, divided, divide, apply };
 }
 
 // Asks one fresh reader, through the runner of the provider, or started by the worker where there is none. Gives { answer }, or what the worker has to do.
-const asker = ({ root, execution, home }) => async (name, { guide, sections, ...input }, check, complete = null) => {
+const asker = ({ root, execution, home }) => async (name, { guide, sections, ...input }, check, complete = null, part = true) => {
   const directory = join(root, '.io/runtime/executions', execution), file = join(home, `${name}.json`);
   await mkdir(home, { recursive: true });
   await writeFile(file, `${JSON.stringify({ guide, sections, ...input, job: name }, null, 1)}\n`);
@@ -184,7 +250,7 @@ const asker = ({ root, execution, home }) => async (name, { guide, sections, ...
       problems = judged.problems;
       earlier = complete && judged.read ? judged.read : null;
       await appendFile(join(directory, 'sent-back.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), job: name, problems })}\n`);
-      job = { name, input: file, ...(done.error ? {} : { sent_back: { problems, text: done.text, ...(earlier ? { part: true } : {}) } }) };
+      job = { name, input: file, ...(done.error ? {} : { sent_back: { problems, text: done.text, ...(earlier ? { part } : {}) } }) };
     }
     return { not_answered: problems, next: 'run the same command once more; when this fails again, return failed with these reasons' };
   }

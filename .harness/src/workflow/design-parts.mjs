@@ -8,9 +8,10 @@ export const DESIGN_PARTS_GUIDE = '.harness/internal-skills/tactical-design/refe
 const STAGE_GUIDE = '.harness/internal-skills/tactical-design/GUIDE.md';
 // What each part is called for the user, the tables it fills under every context, and the guide sections that say how.
 const PARTS = {
-  // Which rules hold together is what the models are found by, so the aggregates and the rule owners are part of this one.
-  'domain-model': { label: '도메인 모델', tables: ['도메인 모델', 'Aggregate', '규칙 책임'], sections: [], next: '업무마다 어떤 순서로 처리할지 정합니다.' },
-  'application-service': { label: '업무 처리 순서', tables: ['Application Service', '사용 인터페이스'], sections: ['Section `application-service`'], next: '업무 경계를 맞추고 설계 전체를 검토합니다.' },
+  'domain-model': { label: '도메인 모델', tables: ['도메인 모델', 'Aggregate', '규칙 책임'], sections: [], next: '모델을 어그리거트로 나눕니다.' },
+  // What is saved as one is looked at on its own: a model made for one activity does not see what the others do to it.
+  'aggregate-design': { label: '어그리거트 나누기', tables: ['Aggregate'], sections: [], next: '커맨드마다 어그리거트를 불러와 실행하고 저장하는 애플리케이션 서비스를 만듭니다.' },
+  'application-service': { label: '애플리케이션 서비스', tables: ['Application Service', '사용 인터페이스'], sections: ['Section `application-service`'], next: '업무 경계를 맞추고 설계 전체를 검토합니다.' },
   'context-boundary': { label: '업무 경계와 전체 검토', tables: [], sections: ['Section `context-boundary`', 'Review and submission'], next: '' },
 };
 const ORDER = TACTICAL_DESIGN_PARTS.filter((id) => PARTS[id]), LAST = ORDER.at(-1);
@@ -30,7 +31,8 @@ export function startDesignParts(root, planSetId, storm) {
 export function openDesignPart(root, planSetId) {
   const record = planSetId ? readDesignParts(root, planSetId) : null;
   if (!record || record.whole) return null;
-  const part = ORDER.find((id) => !record.done.includes(id));
+  // A part added later does not open again behind one that was done.
+  const part = ORDER.slice(Math.max(-1, ...record.done.map((id) => ORDER.indexOf(id))) + 1)[0];
   return part && part !== LAST ? part : null;
 }
 export const designByPart = (root, planSetId) => existsSync(join(root, DESIGN_PARTS_GUIDE)) && openDesignPart(root, planSetId) !== null;
@@ -62,6 +64,16 @@ export function partDocument(design, part) {
 
 // Rule ids in the tables of the part that the requirements do not hold any more.
 export const staleIds = (text, requirements) => [...new Set(String(text).match(/\b(?:BIZ|INV|EX|AC)-\d+\b/g) ?? [])].filter((id) => !new RegExp(`\\b${id}\\b`).test(requirements));
+
+// Some contexts have their aggregates and the user wants to see them before the rest is made.
+export function aggregateQuestion(executionId, seen, left, documentPath) {
+  const shared = { evidence: [], excludes: [] };
+  return [{ question_id: `${executionId}:1`, title: `${seen.join(', ')} 영역의 어그리거트대로 나머지 영역도 나눌까요? 문서: ${documentPath}`,
+    context: { settled_rules: [`아직 나누지 않은 영역: ${left.join(', ')}`], why_now: '같은 방식으로 나머지 영역을 나누기 때문에 먼저 확인받습니다.' }, options: [
+      { id: 'go_on', label: '나머지 영역도 나누기', consequence: '남은 영역을 같은 방식으로 나누고 다시 멈춥니다.', effect: '전체 어그리거트를 보여주고 멈춥니다.', example: `다음 영역은 ${left[0]}입니다.`, ...shared },
+      { id: 'change_first', label: '바꿀 곳을 지정하고 결과를 다시 보기', consequence: '지정한 곳만 고친 뒤 결과를 다시 보여줍니다.', effect: '지정한 곳만 바뀝니다.', example: '어그리거트 이름과 바꿀 내용을 적습니다.', ...shared },
+    ], recommended_option_id: 'go_on', rationale: '이 영역의 모든 어그리거트에 함께 저장할 이유가 있습니다.', decision_kind: null }];
+}
 
 // Some activities have their model and the user wants to see it before the rest is made.
 export function modelQuestion(executionId, seen, left, documentPath) {

@@ -18,7 +18,7 @@ const ROLES_AT_ONCE = 8; // each call is a process of its own
 const FINAL = 'Your final message is exactly one JSON object as the guide defines it, no fence and no prose.';
 // Where the caller can put the two together, only what is wrong is written again.
 const PART = 'Return one JSON object with only what changes against your earlier message: `changed` (of a model in it its `name` and, in `fields`, `values` and `operations`, those that change, each of them whole; `drop`: names of those that go; any other key as it is to be; a new model whole), `removed` (names of models that go), and `reactions`, `actor_steps`, `no_model`, `kept_by_others` or `answers` as the whole list when one changes. What you leave out stays as you gave it; a model you gave without a name is gone.';
-const sentBackText = (sentBack) => (sentBack ? [`<sent_back>\nYour earlier message was sent back. Fix every problem. ${sentBack.part ? PART : 'Return the whole object again.'}\nProblems:\n${sentBack.problems.map((item) => `- ${item}`).join('\n')}\nYour earlier message:\n${sentBack.text ?? '(none)'}\n</sent_back>`] : []);
+const sentBackText = (sentBack) => (sentBack ? [`<sent_back>\nYour earlier message was sent back. Fix every problem. ${sentBack.part ? (typeof sentBack.part === 'string' ? sentBack.part : PART) : 'Return the whole object again.'}\nProblems:\n${sentBack.problems.map((item) => `- ${item}`).join('\n')}\nYour earlier message:\n${sentBack.text ?? '(none)'}\n</sent_back>`] : []);
 
 // A task with a guide of its own names first, up to `job`, what other calls get as well. That part goes out as a message of its own: a provider
 // reuses whole messages it has seen, not the common beginning of two that differ.

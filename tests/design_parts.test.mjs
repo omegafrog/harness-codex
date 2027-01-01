@@ -30,7 +30,8 @@ test('the design stops after each part until the user goes on, and only when it 
   assert.equal((await gate()).errors[0].code, 'DESIGN_PART_OPEN');
   assert.throws(() => acceptDesignPart(root, 'p1', 'application-service'), /domain-model is/);
   acceptDesignPart(root, 'p1', 'domain-model');
-  assert.equal(openDesignPart(root, 'p1'), 'application-service', 'the aggregates and rule owners are part of the domain model');
+  assert.equal(openDesignPart(root, 'p1'), 'aggregate-design', 'what is saved as one is looked at on its own');
+  acceptDesignPart(root, 'p1', 'aggregate-design');
   const step = designPartStep(root, 'p1'), [from, to] = step.read_lines[0].split('-').map(Number), lines = readFileSync(join(root, GUIDE), 'utf8').split('\n').slice(from - 1, to);
   assert.deepEqual([step.parts, step.read_lines.length, lines[0], lines.filter((line) => /^## /.test(line)).length], [['application-service'], 1, '## Section `application-service`', 1]);
   startDesignParts(root, 'p1', 'r:1');
@@ -46,7 +47,7 @@ test('the design stops after each part until the user goes on, and only when it 
 test('the last part has no stop of its own, and each question explains itself', () => {
   const { root } = workspace();
   startDesignParts(root, 'p1', 'r:1');
-  for (const part of ['domain-model', 'application-service']) {
+  for (const part of ['domain-model', 'aggregate-design', 'application-service']) {
     assert.deepEqual(questionContextProblems(partQuestion('r-1', part, '/x/design.md')[0]), []);
     acceptDesignPart(root, 'p1', part);
   }
@@ -305,7 +306,30 @@ test('the command makes the models of one activity after the other, and stops ea
   assert.match(readFileSync(shown.document, 'utf8'), /### 요청 밖에서 보인 점\n\n- INV-01 \(`Loan\.extend`\)/);
   put('.io/runtime/stakeholders/p1/event-storming/storm.json', JSON.stringify({ ...STORM, activities: { ...STORM.activities, 'BIZ-02': { ...STORM.activities['BIZ-02'], flows: [flowOf('반납', [{ actor: '사서', command: '책을 받는다', rules: [], events: [{ event: '반납됨', rules: [] }] }])] } } }));
   assert.deepEqual(run('next').left, ['BIZ-02'], 'a flow that changed has its activity modelled again');
-  assert.deepEqual(run('accept', '--part', 'domain-model').parts, ['application-service']);
+  put('.io/runtime/stakeholders/p1/event-storming/storm.json', JSON.stringify(STORM));
+  const due = run('accept', '--part', 'domain-model');
+  assert.deepEqual([due.parts, due.left], [['aggregate-design'], ['lending']]);
+  // The models become aggregates: decided, read by somebody else, put right, shown, and then followed by the models.
+  const divide = () => run('aggregates', '--context', 'lending'), lending = divide(), facts = input(lending);
+  assert.deepEqual([facts.sections, Object.keys(facts.rules).length > 0], [['make'], true]);
+  const ref = Object.keys(facts.rules)[0], boundary = { name: 'Loan', together: [{ rules: [ref], why: '두 번 연장된다' }], at_once: '먼저 저장된 쪽이 남는다' };
+  read(facts.job, { aggregates: [{ ...boundary, together: [] }] });
+  assert.match(divide().start.problems.join(), /Without any it is no aggregate/);
+  read(facts.job, { aggregates: [boundary], others: [], between: [] });
+  const reader = input(divide());
+  assert.deepEqual([reader.sections, reader.decision.aggregates.length], [['review'], 1]);
+  read(reader.job, { findings: [{ rules: [ref], at: 'Loan', case: '동시에 연장한다', needs: '한 번만 받는다' }] });
+  const right = input(divide());
+  assert.deepEqual([right.sections, right.findings.map((item) => item.id)], [['make', 'change'], ['F1']]);
+  read(right.job, { changed: { aggregates: [{ ...boundary, at_once: '뒤쪽은 거절한다' }] }, answers: [{ finding: 'F1', how: '거절한다' }] });
+  const last = input(divide());
+  assert.equal(last.answers.length, 1);
+  read(last.job, { findings: [{ id: 'F1', closed: true }], broken: [] });
+  assert.deepEqual([divide().divided, divide().left], ['lending', []]);
+  const view = run('pause', '--part', 'aggregate-design');
+  assert.match(readFileSync(view.document, 'utf8'), /# 어그리거트[\s\S]*뒤쪽은 거절한다/);
+  assert.equal(run('apply').applied, true, 'nothing changed for the models');
+  assert.deepEqual(run('accept', '--part', 'aggregate-design').parts, ['application-service']);
 });
 
 test('a rule that is not about the business stands outside the models with its reason', () => {
