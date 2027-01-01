@@ -5,7 +5,7 @@ import { loadRoleRunner } from '../providers/role-runner.mjs';
 
 const GUIDE = new URL('../../internal-skills/stakeholder-persona/GUIDE.md', import.meta.url);
 // Another task of the same roles brings its own rules.
-const ROLE_GUIDES = new Set(['.harness/internal-skills/event-storming/references/roles.md', '.harness/internal-skills/tactical-design/references/model-review.md']);
+const ROLE_GUIDES = new Set(['.harness/internal-skills/event-storming/references/roles.md', '.harness/internal-skills/tactical-design/references/model-review.md', '.harness/internal-skills/tactical-design/references/model-from-storm.md']);
 // A guide has one section per task (## `task`); a role gets those of its own task. The rest of a call is paid for by every role.
 const ownSections = (guide, sections) => guide.replace(/^---\n[\s\S]*?\n---\n/, '').replace(/<!--[\s\S]*?-->\n*/g, '').split(/^(?=## )/m).filter((block) => { const name = block.match(/^## `([^`]+)`/)?.[1]; return !name || sections.includes(name); }).join('').trim();
 const personaSections = (input) => (input.mode === 'intent-check' ? ['intent-check'] : ['rules', input.round === 1 ? 'round-1' : 'positions']);

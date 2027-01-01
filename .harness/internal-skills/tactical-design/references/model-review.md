@@ -7,12 +7,13 @@ You did not make this model. `classes` is all of it: fields, operations with wha
 A rule is kept when the model as written cannot get into a state, or give a result, that breaks it. Play the flows through the classes, also twice, late, in the wrong order, after a failure and with two players at once, and look for a sequence of calls that breaks a rule.
 
 - A fact that a rule depends on is held by a model or read from an object handed over. A Boolean that only repeats the word of the caller keeps nothing.
-- An object that an operation of `classes` makes, or that is read from a record, is taken as true: that somebody could hand over a false one is no finding. That an operation does not ask for the object it depends on is one.
+- An object that an operation of `classes` makes, or that is read from a record, is taken as true and as of now: that somebody could hand over a false one, one kept too long, or ask in between, is no finding. That an operation does not ask for the object it depends on is one.
 - Telling the player, searching and starting the next step are done by the program that calls the model. It is enough that the model gives back what has to be told, searched or done next.
 - An order (first shown, then chosen; first settled, then ended) is kept by a state or a rejection. When it runs across two models, something in the second one asks for what the first one made.
 - What must not change or get lost has no operation that changes or drops it.
 - A rule that a person or a language model judges is kept when the operation hands over what the judgement needs, or checks what came out.
 - What a rule uses and another activity made (something prepared, approved or measured in a flow of `other_flows`) comes in as a typed object, by an operation or a field. A rule that says "use what was prepared" is not kept by a list that could come from anywhere.
+- One fact is held by one model: where two hold it, one can change without the other. What a model takes from another, here or in `models_of_other_activities`, carries what it checks: which one, whose, of when. Look at both sides; `at` may name a model of another activity.
 - A rule has to hold in every part that speaks of it: what an operation does, what it rejects, and the `when` of the state it moves. One of them that says otherwise breaks it; an `Optional` that may be left out where the rule needs it does too.
 - Judge only this. Names, style, storage, technology, screens, and other ways to cut the model are no finding. A rule of `rules_kept_elsewhere` is kept elsewhere.
 
@@ -33,7 +34,7 @@ Go through every line of `rule_lines`.
 
 ## `again`
 
-`findings` are those still open, `left_last_time` what was missing after the last correction, `answers` what the maker says about them, `classes` the corrected model, `flows` those the findings touch. For each finding say whether its `case` can still happen. An answer that shows that the rules do not ask for it closes it too. For one that stays open, `why` says in one or two short Korean sentences what can still happen and the least that is missing, so that it can be put right at once. Raise another point only in `broken`: a rule that the correction itself broke.
+`findings` are those still open, `left_last_time` what was missing after the last correction, `answers` what the maker says about them, `classes` the corrected model, `flows` those the findings touch. For each finding say whether its `case` can still happen. One without rules is a wish of the user (is it done everywhere, to its last sentence?) or something that had to go. An answer that shows that the rules do not ask for it closes it too. For one that stays open, `why` says in one or two short Korean sentences what can still happen and the least that is missing, so that it can be put right at once. Raise another point only in `broken`: a rule that the correction itself broke.
 
 ```json
 {"job": "", "findings": [{"id": "F1", "closed": true, "why": ""}], "broken": [{"rules": ["INV-04.1"], "at": "Loan.extend", "case": "", "needs": ""}]}

@@ -2,11 +2,9 @@
 
 # From the event storming result to a domain model
 
-One activity at a time, in two steps. A model is what keeps rules that have to hold together. It is not a step, an event, an actor, a conversation or a table. Think each answer through and write it yourself: a script that turns the input into a reply only repeats the flows, and is sent back.
+A model is what keeps rules that have to hold together. It is not a step, an event, an actor, a conversation or a table. `words` are the words of the business this activity uses. Return one object with `job` and what your task asks for.
 
-Do not read `event-storming.md` (but for what step 2.8 says), the requirements or code for it. Read `CONTEXT.md` for the words, and a rule in `requirements.md` only when its line alone is unclear.
-
-## Step 1: group the rules
+## `group`
 
 The input has the rule lines and nothing else. Commands and events come after this step, so that the groups follow the rules.
 
@@ -16,10 +14,10 @@ The input has the rule lines and nothing else. Commands and events come after th
 - `kept_by`: `fact` when it can be checked by something known (confirmed, public, supported by evidence, already done, whose turn it is, what has to come before what); `judged` when only a person or a language model can tell while speaking or acting (how it sounds, what is fair). Do not mix the two in one group: what may be told to whom is a fact even where the telling is judged.
 
 ```json
-{"groups": [{"about": "대출 기한과 연장", "rules": ["INV-04.1", "INV-04.2"], "facts": ["반납 기한", "연장한 횟수"], "kept_by": "fact", "breaks": "이미 연장한 책이 또 연장된다"}]}
+{"job": "", "groups": [{"about": "대출 기한과 연장", "rules": ["INV-04.1", "INV-04.2"], "facts": ["반납 기한", "연장한 횟수"], "kept_by": "fact", "breaks": "이미 연장한 책이 또 연장된다"}]}
 ```
 
-## Step 2: make the models
+## `models`
 
 The input has your groups with their ids, and the flows with commands (`C`), events (`E`) and policies (`P`).
 
@@ -30,10 +28,10 @@ The input has your groups with their ids, and the flows with commands (`C`), eve
 5. **What fits none.** A rule that needs facts of several models and belongs to none is a service without state. Look twice: a service that decides everything leaves the models empty. A `judged` group goes to the model that hands over what the judgement needs or checks its outcome.
 6. **Operations.** One operation is one thing the model decides or changes, in its own words. It takes in `params` what it decides by and the model does not hold, and gives back what the next step needs; `void` is only for an operation that changes fields or moves a state. A service holds nothing, so it always takes and returns something. Where a judgement is left to somebody, the operation hands over what they need or takes what they made and checks it. An operation that rejects in a state does not also move on from it. Commands in several flows that need the same decision take the same operation. A command that only speaks, looks or prepares goes into `actor_steps`. A policy is an event and the operation it calls; it holds no rule of its own.
 7. **Name last**, after what is kept, with the word the business uses. A name with Manager, Processor, Data, Session or the name of an actor says the group was not understood.
-8. **Go through every flow with the models**, also where it is held up or fails and where the same request comes twice. Whatever a step needs and no model knows is missing. What a rule uses and another activity made (something prepared, approved, measured) is a declared type with its parts, taken by the operation that uses it; its `from` names the flow of `other_flows` that makes it. Read that flow in `event-storming.md` under its name when its parts are not clear from the rules.
+8. **Go through every flow with the models**, also where it is held up or fails and where the same request comes twice. Whatever a step needs and no model knows is missing. What a rule uses and another activity made (something prepared, approved, measured) is a declared type with its parts, taken by the operation that uses it; its `from` names the flow of `other_flows` that makes it.
 
 ```json
-{"models": [
+{"job": "", "models": [
   {"name": "Loan", "korean": "대출", "kind": "aggregate", "purpose": "한 권을 빌리고 돌려주는 동안의 약속을 지킨다",
    "groups": [{"id": "G1"}, {"id": "G3", "why": "반납과 연장이 동시에 오면 돌려준 책이 연장된다"}],
    "identity": {"name": "loanId", "meaning": "대출 한 건"},
@@ -52,13 +50,28 @@ The input has your groups with their ids, and the flows with commands (`C`), eve
  "actor_steps": [{"step": "C5", "why": "이용자가 책을 둘러볼 뿐 지킬 규칙이 없다"}]}
 ```
 
-- `kind`: `aggregate`; `entity`, `value` or `enum` (with `part_of`; a value or enum that belongs to no aggregate has `used_by`), `service` (with `why`), `outside` (a model of another context this activity asks; only what it asks).
+- `kind`: `aggregate`; `entity`, `value` or `enum` (with `part_of`, the aggregate it belongs to; a value or enum of several models has none), `service` (with `why`), `outside` (a model of another context this activity asks; only what it asks).
 - A line stands in `rules` or in `judged`, never in both. A choice of an actor that a later step depends on is taken by an operation, since a model has to remember it.
 - `by` of `rejects` names the fields and params that decide it; a Boolean handed over is only the word of the caller.
 - What a later step depends on (the matter is settled, something was shown first, a fact is confirmed) is held by an aggregate and set by its operation, not returned and handed over again. What must not change later is told apart by type from what may.
 - Every group goes to one model, and each of its lines to the operations of that model that need it. Every command is taken by an operation or listed in `actor_steps`. The events of a command belong to the operation that takes it; only when two operations share a command, `events` of each says which it makes.
 - A model in `models_of_other_activities` is the same model here: use its `name` and `kind` and give only what this activity adds.
-- `from` (only what another activity makes): `"BIZ-02: <name of the flow>"`. It needs no `part_of` or `used_by`.
-- `present_model` is what was kept before: change what the user asks for and what `still_open` names, and leave the rest; what neither a rule nor a flow speaks of any more goes, with every type, param and sentence that names it. A correction goes into everything that speaks of it: `does`, `rejects`, and the `when` of `states`. When the change is about what belongs together, correct `groups` first and send them again as in step 1.
+- `from` (only what another activity makes): `"BIZ-02: <name of the flow>"`.
+- `present_model` was kept before the rules or flows changed; its ids of groups, commands and policies are old. Keep what still fits. `wish`, when there is one, is what the user wants changed: do it.
+- One fact is kept by one model. What one model hands to another carries what that one checks (whose, which one, of when), also across activities: look into `models_of_other_activities` for what yours takes and gives.
 - Values are Korean and short, one fact each; names are English.
 - A type is a declared model that is no aggregate, the id of a model, also of one elsewhere (`LoanId`, `BookId`), `String`, `Integer`, `Decimal`, `Boolean`, `Instant`, `Duration`, or `List<A>`, `Set<A>`, `Map<A, B>`, `Optional<A>`, `A | B` of these; `void` when nothing is returned. The id of the model itself is a field already. No table columns, storage, calls between services or technology.
+
+## `change`
+
+The model is there (`present_model`, its ids are those of this input). Return only what changes, in the forms above:
+
+```json
+{"job": "", "changed": [], "removed": [], "answers": [{"finding": "F1", "how": ""}]}
+```
+
+- `wish`: what the user wants changed. `still_open`, `findings`: where the model lets a rule be broken; `still` says what the last correction left. Put all of them right at once. `answers`: one for each of `findings`, with what you changed or the rule that speaks against it; `[]` without `findings`.
+- `changed`: each model that changes and each new one, whole. `removed`: names of those that go. `reactions` or `actor_steps` only when they change, then the whole list.
+- With `findings`, `present_model` holds the models they speak of, `classes` all of the activity.
+- Give a correction to the model that holds the facts it needs. A new model only for facts none of them has: never the same fact in two.
+- It goes into everything that speaks of it: `does`, `rejects`, the `when` of `states`, the reasons. What neither a rule nor a flow speaks of any more goes, with every type, param and sentence that names it. The rest stays as it is.

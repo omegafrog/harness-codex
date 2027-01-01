@@ -5,15 +5,16 @@ import { classText, list, modelInput } from './design-model.mjs';
 
 export const REVIEW_GUIDE = '.harness/internal-skills/tactical-design/references/model-review.md';
 const filled = (value) => typeof value === 'string' && value.trim().length > 0;
+const allRules = (models) => models.flatMap((model) => list(model.operations)).flatMap((operation) => [...list(operation.rules), ...list(operation.judged).flatMap((item) => list(item.rules))]);
 const members = (models) => new Set(models.flatMap((model) => [model.identity?.name, ...list(model.fields).map((item) => item.name), ...list(model.operations).map((item) => item.name)].filter(Boolean).map((name) => `${model.name}.${name}`).concat(model.name)));
 
 // `models`: those of this activity, joined with what other activities gave to the same ones.
-export function reviewInput(task, models, reply, { context, before = null } = {}) {
-  const { activity, rule_lines, rules_kept_elsewhere, flows, other_flows } = modelInput(task, { context });
+export function reviewInput(task, models, reply, { context, before = null, others = [], changed = null } = {}) {
+  const { activity, rule_lines, rules_kept_elsewhere, flows, other_flows, models_of_other_activities } = modelInput(task, { context, others });
   // Whoever looks again needs the flows of the open points, not all.
-  const open = new Set(list(before?.findings).flatMap((item) => list(item.rules).map((ref) => ref.split('.')[0]))), touched = flows.filter((flow) => [...JSON.stringify(flow).matchAll(/"((?:INV|EX)-\d+)(?:\.\d+)?"/g)].some((match) => open.has(match[1])));
+  const open = new Set(list(before?.findings).flatMap((item) => list(item.rules)).concat(before && changed ? allRules(changed) : []).map((ref) => ref.split('.')[0])), touched = flows.filter((flow) => [...JSON.stringify(flow).matchAll(/"((?:INV|EX)-\d+)(?:\.\d+)?"/g)].some((match) => open.has(match[1])));
   return {
-    guide: REVIEW_GUIDE, sections: [before ? 'again' : 'first'], activity, rule_lines, rules_kept_elsewhere, flows: before && touched.length ? touched : flows, ...(before ? {} : { other_flows, reasons: Object.fromEntries(list(reply.models).map((model) => [model.name, [model.together, model.instead, model.why, ...list(model.groups).map((group) => group.why), ...list(model.refers).map((item) => item.why)].filter(filled)]).filter(([, texts]) => texts.length)) }), job: `review-${task.biz}`,
+    guide: REVIEW_GUIDE, sections: [before ? 'again' : 'first'], activity, rule_lines, rules_kept_elsewhere, flows: before && touched.length ? touched : flows, ...(before ? {} : { other_flows, models_of_other_activities, reasons: Object.fromEntries(list(reply.models).map((model) => [model.name, [model.together, model.instead, model.why, ...list(model.groups).map((group) => group.why), ...list(model.refers).map((item) => item.why)].filter(filled)]).filter(([, texts]) => texts.length)) }), job: `review-${task.biz}`,
     classes: models.map(classText).join('\n\n'),
     placed: Object.fromEntries(list(reply.models).flatMap((model) => list(model.operations).map((operation) => [`${model.name}.${operation.name}`, [...list(operation.rules), ...list(operation.judged).flatMap((item) => list(item.rules))]])).filter(([, rules]) => rules.length)),
     runs_after_an_event: list(reply.reactions).map((item) => `${list(task.policies).find((policy) => policy.id === item.policy)?.policy ?? item.policy} → ${item.calls}`),

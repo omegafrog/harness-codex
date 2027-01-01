@@ -77,12 +77,35 @@ export const modelInput = (task, { context, groups = [], others = [], present = 
   ...(open.length ? { left_to_the_design: open } : {}), ...(present ? { present_model: present } : {}), ...(present && left.length ? { still_open: left.map(({ rules, at, case: situation, needs, still }) => ({ rules, at, case: still ?? situation, needs })) } : {}),
 });
 
-// One rule line, step or model on a line of its own: short to read, and easy to read in pieces.
-export function inputText(input) {
-  const put = (value, depth) => (depth && value && typeof value === 'object' && Object.keys(value).length
-    ? (Array.isArray(value) ? `[\n${value.map((item) => put(item, depth - 1)).join(',\n')}\n]` : `{\n${Object.entries(value).map(([key, item]) => `${JSON.stringify(key)}: ${put(item, depth - 1)}`).join(',\n')}\n}`) : JSON.stringify(value));
-  const flows = input.flows.map((flow) => `{"name": ${JSON.stringify(flow.name)}, "starts": ${JSON.stringify(flow.starts)}, "ends": ${JSON.stringify(flow.ends)}, "paths": [\n${flow.paths.map(({ steps, ...path }) => `{${JSON.stringify(path).slice(1, -1)}, "steps": ${put(steps, 1)}}`).join(',\n')}\n]}`).join(',\n');
-  return `{\n${Object.entries(input).map(([key, value]) => `${JSON.stringify(key)}: ${key === 'flows' ? `[\n${flows}\n]` : put(value, 1)}`).join(',\n')}\n}\n`;
+// Words of the business that this activity uses, from the word list of the project.
+export function wordsFor(task, glossary) {
+  const said = JSON.stringify([task.lines, task.flows]);
+  return String(glossary ?? '').split('\n').filter((line) => { const term = line.match(/^\s*[-*|]\s*\*\*([^*]+)\*\*/)?.[1].replace(/\(.*$/, '').trim(); return term && term.length > 1 && said.includes(term); });
+}
+
+// A rule line is kept by the model that has its group. Where another names it as well, its part in it stands in its own words; the claim goes.
+export function oneKeeper(reply, groups) {
+  const models = list(reply?.models), ownerOf = new Map(list(groups).flatMap((group) => { const owner = models.find((model) => list(model?.groups).some((item) => item?.id === group.id)); return owner ? group.rules.filter((ref) => list(owner.operations).some((operation) => allRefs(operation).includes(ref))).map((ref) => [ref, owner]) : []; }));
+  const own = (model) => (ref) => !ownerOf.has(ref) || ownerOf.get(ref) === model;
+  return { ...reply, models: models.map((model) => (list(model?.operations).length ? { ...model, operations: model.operations.map((operation) => ({ ...operation, ...(operation.rules ? { rules: operation.rules.filter(own(model)) } : {}), ...(operation.judged ? { judged: operation.judged.map((item) => ({ ...item, rules: list(item.rules).filter(own(model)) })).filter((item) => item.rules.length) } : {}) })) } : model)) };
+}
+
+const typesOf = (model) => unique([...list(model.fields).map((item) => item.type), ...list(model.operations).flatMap((item) => [item.returns, ...list(item.params).map((param) => param.type)])].filter(filled).flatMap(namesIn));
+// The models that `names` speaks of, with the types they are made of: all somebody needs who puts one of them right.
+export function modelsNamed(models, names) {
+  const wanted = new Set(models.filter((model) => names.some((name) => new RegExp(`\\b${model.name}\\b`).test(name))).map((model) => model.name));
+  if (!wanted.size) return models;
+  for (const model of models.filter((item) => wanted.has(item.name))) for (const type of typesOf(model)) wanted.add(type);
+  for (const model of models) if (wanted.has(model.part_of)) wanted.add(model.name);
+  return models.filter((model) => wanted.has(model.name));
+}
+
+// What a change returns is only what changes; the rest of the model stays.
+export function mergedReply(base, reply) {
+  if (!base || Array.isArray(reply?.models)) return reply;
+  const gone = new Set(list(reply?.removed)), changed = list(reply?.changed), present = list(base.models);
+  return { ...base, models: [...present.filter((model) => !gone.has(model.name)).map((model) => changed.find((item) => item?.name === model.name) ?? model), ...changed.filter((model) => !present.some((item) => item.name === model?.name))],
+    reactions: reply?.reactions ?? base.reactions, actor_steps: reply?.actor_steps ?? base.actor_steps, answers: list(reply?.answers) };
 }
 
 const every = (models, pick) => models.flatMap((model) => list(model.operations).flatMap((operation) => pick(operation).map((item) => ({ item, at: `${model.name}.${operation.name}`, model: model.name }))));
@@ -112,7 +135,8 @@ export function modelProblems(task, reply, others = [], groups = null) {
     if (model.kind === 'service') need('why', 'why no aggregate or value knows enough to keep the rule');
     if (['entity', 'value', 'enum'].includes(model.kind) && !earlier) {
       const owner = [...models, ...others].find((item) => item?.name === model.part_of);
-      if (owner?.kind !== 'aggregate' && !(model.kind !== 'entity' && (filled(model.used_by) || filled(model.from)))) say(`${at}: \`part_of\` names the aggregate it belongs to${model.kind !== 'entity' ? ', or `used_by` says which operation makes or reads it' : ''}`);
+      // Where a value is used stands in the signatures; an entity without its aggregate has nobody who keeps it.
+      if (model.kind === 'entity' && owner?.kind !== 'aggregate') say(`${at}: \`part_of\` names the aggregate it belongs to`);
       if (model.kind === 'entity' && !filled(model.identity?.name)) say(`${at}: \`identity\` needs \`name\` and \`meaning\``);
     }
     if (['aggregate', 'entity', 'value'].includes(model.kind) && !earlier && !list(model.fields).length) say(`${at}: \`fields\` is empty: name what it has to know to keep its rules`);
@@ -147,7 +171,6 @@ export function modelProblems(task, reply, others = [], groups = null) {
     const by = taken.filter((entry) => entry.item === command.id).map((entry) => entry.at), left = aside.some((item) => item?.step === command.id);
     if (!by.length && !left) say(`No operation takes ${command.id} (${command.actor}: ${command.command}); a command no model has to know of goes into \`actor_steps\` with the reason`);
     if (by.length && left) say(`${command.id} is taken by ${by.join(', ')} and listed in actor_steps too`);
-    if (by.length > 1) for (const event of command.events) if (!every(models, (operation) => list(operation.events)).some((entry) => entry.item === event && by.includes(entry.at))) say(`${command.id} is taken by ${by.join(' and ')}: say in \`events\` of one of them which makes ${event}`);
   }
   for (const { item, at } of every(models, (operation) => list(operation.events))) if (!task.events.some((event) => event.id === item && taken.some((entry) => entry.at === at && entry.item === event.command))) say(`${at}: ${item} is not an event of a command it takes`);
   const operations = new Set([...models, ...others].flatMap((model) => list(model?.operations).map((operation) => `${model.name}.${operation?.name}`)));
@@ -225,20 +248,21 @@ function groupedProblems(groups, models) {
 // The picture of the flows written once more is no model.
 function copiedProblems(task, models) {
   const problems = [], commands = new Set(task.commands.map((item) => oneLine(item.command))), hows = new Map();
+  // One sentence that stands in both is no copy; a model that says little else is.
+  const all = every(models, (operation) => [operation]), copied = all.filter(({ item }) => commands.has(oneLine(item?.does)));
+  if (copied.length > all.length / 2) problems.push(`${copied.map(({ at }) => at).join(', ')} only repeat${copied.length > 1 ? '' : 's'} the words of a command in \`does\`: say what the model decides or changes`);
   for (const model of models) {
-    const operations = list(model.operations), steps = operations.flatMap((operation) => list(operation.steps));
-    const copied = operations.filter((operation) => commands.has(oneLine(operation?.does)));
-    if (copied.length) problems.push(`${model.name}: ${copied.map((item) => item.name).join(', ')} only repeat${copied.length > 1 ? '' : 's'} the words of a command in \`does\`: say what the model decides or changes`);
-    if (steps.length > 4 && operations.length >= steps.length) problems.push(`${model.name}: one operation for each command. An operation is one thing the model decides or changes: commands that need the same decision take the same operation, and what only speaks or prepares goes to \`actor_steps\``);
+    const operations = list(model.operations);
     for (const operation of operations) for (const item of list(operation.judged)) hows.set(oneLine(item?.how), [...(hows.get(oneLine(item?.how)) ?? []), `${model.name}.${operation.name}`]);
   }
   for (const [how, at] of hows) if (how && at.length > 1) problems.push(`${at.join(', ')}: the same \`how\` ("${how}") for different operations tells nothing: say for each what is handed over or checked`);
   return problems;
 }
 
+// An event no operation claims comes from the first that takes its command.
 const madeBy = (task, models, model, operation) => list(operation.steps).flatMap((id) => {
-  const command = task.commands.find((item) => item.id === id), shared = every(models, (item) => list(item.steps)).filter((entry) => entry.item === id).length > 1;
-  return command.events.filter((event) => !shared || list(operation.events).includes(event));
+  const command = task.commands.find((item) => item.id === id), takers = every(models, (item) => [item]).filter(({ item }) => list(item.steps).includes(id)).map(({ item }) => item);
+  return command.events.filter((event) => { const claimed = takers.filter((item) => list(item.events).includes(event)); return (claimed.length ? claimed : takers.slice(0, 1)).includes(operation); });
 }).map((id) => task.events.find((item) => item.id === id).event);
 
 // What is kept: the words instead of the ids, so that the result reads the same after the picture is made again.
