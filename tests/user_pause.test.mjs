@@ -40,6 +40,14 @@ test('next --pause cancels the running stage; next then asks retry or stop and n
   assert.equal(again.kind, 'paused');
   assert.equal(again.code, 'NOTHING_RUNNING');
   assert.equal(JSON.stringify(stateOf(workspace)), before);
+  // The user wrote twice since the question: both count, and the request is taken up instead of being asked about again.
+  const session = stateOf(workspace).orchestrator_session_id, sessions = join(process.env.CODEX_HOME, 'sessions/2026/12/31');
+  mkdirSync(sessions, { recursive: true });
+  const row = (type, payload) => JSON.stringify({ timestamp: new Date().toISOString(), type, payload });
+  writeFileSync(join(sessions, `rollout-2026-12-31T00-00-00-${session}.jsonl`), `${[row('session_meta', { id: session, cwd: workspace }), ...['잠깐 기다려', '제목만 바꿔 줘'].map((message) => row('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: message }], internal_chat_message_metadata_passthrough: { content_item_kinds: ['user.text'] } }))].join('\n')}\n`);
+  const taken = harness(workspace, ['reply', '--revise-text', '제목만 바꿔 줘', '--revise-stage', spawned.stage_id]);
+  assert.equal(taken.kind, 'spawn', JSON.stringify(taken));
+  assert.match(readFileSync(join(workspace, '.io/runtime/executions', taken.execution_id, 'feedback.json'), 'utf8'), /제목만 바꿔 줘/);
 });
 
 test('the tool lock allows next --pause and points a blocked native cancel to it', (t) => {

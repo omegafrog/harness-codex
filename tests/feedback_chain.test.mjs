@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { briefFeedback, composeFeedbackChain } from '../.harness/src/workflow/feedback-chain.mjs';
+import { NOTHING_DONE_FEEDBACK, briefFeedback, composeFeedbackChain } from '../.harness/src/workflow/feedback-chain.mjs';
 import { reopenFeedback } from '../.harness/src/workflow/stage-reopen.mjs';
 import { RERUN_FEEDBACK } from '../.harness/src/workflow/answer-text.mjs';
 import { stageExecutionPaths } from '../.harness/src/workflow/session-output.mjs';
@@ -89,10 +89,12 @@ test('event storming is told why it runs and what the user said, and only where 
 test('a retry of a failed user request gets the request itself, not only the text of the runner', async () => {
   store('r-1', { feedback: 'x', inbound: '이미 끝난 부탁', from_user: true });
   store('r-2', { feedback: 'x', inbound: '두 곳만 고치고 멈춰', from_user: true });
-  store('r-3', { feedback: 'x', inbound: 'Do the whole stage now.' });
+  store('r-3', { feedback: 'x', inbound: NOTHING_DONE_FEEDBACK });
   const entry = { execution_id: 'r-3', status: 'failed', attempts: [{ execution_id: 'r-1', status: 'waiting', code: 'USER_DECISION_REQUIRED' }, { execution_id: 'r-2', status: 'failed' }] };
-  const out = await briefFeedback({ root, entry, inbound: 'Do the whole stage now.', full: 'more', path: '/x' });
+  const out = await briefFeedback({ root, entry, inbound: NOTHING_DONE_FEEDBACK, full: 'more', path: '/x' });
   assert.match(out, /nothing beyond it[\s\S]*<user_words>\n두 곳만 고치고 멈춰\n<\/user_words>/);
   assert.equal(out.split('두 곳만').length, 2);
-  assert.doesNotMatch(out, /이미 끝난 부탁/);
+  assert.doesNotMatch(out, /이미 끝난 부탁|Do the whole stage now/);
+  assert.doesNotMatch((await composeFeedbackChain({ root, entry, feedback: NOTHING_DONE_FEEDBACK, scope: null })).feedback, /Do the whole stage now/);
+  assert.equal(await briefFeedback({ root, entry: null, inbound: NOTHING_DONE_FEEDBACK, full: NOTHING_DONE_FEEDBACK, path: '/x' }), NOTHING_DONE_FEEDBACK, 'a stage nobody limited is done whole');
 });

@@ -42,6 +42,7 @@ import { continuationText, evaluateAttempt, mayContinueWorker, recordContinuatio
 import { TAKEOVER_NEEDS_USER_NEXT, clearCapped, readCapped, recordCapped, takeoverAllowed } from '../src/workflow/takeover-cap.mjs';
 import { completeLastTicket } from '../src/workflow/last-ticket-next.mjs';
 import { userMessages, userSpokeSince, userWording } from '../src/workflow/user-inputs.mjs';
+import { NOTHING_DONE_FEEDBACK } from '../src/workflow/feedback-chain.mjs';
 import { orchestratorCapabilities } from '../src/workflow/orchestrator-capabilities.mjs';
 import { restoreWorktreeGuidance } from '../src/installer/worktree-runtime.mjs';
 
@@ -119,7 +120,7 @@ function native(args) {
 // ADR-016 D4: the orchestrator sees a failure class and a short next step; code and why go to the failure-detail log.
 const USER_DECISION_CODES = new Set(['NO_WORKFLOW', 'STOPPED_BY_USER', 'REPLY_INTENT_REQUIRED', 'ANSWER_FAILED', 'REPLY_NOT_USER_WORDS', 'REPLY_NOT_FROM_USER']);
 const followingMain = (stageId) => followingStage(SEQUENCE, stageId);
-const REPLY_CALL_CODES = new Set(['REPLY_FLAGS_CONFLICT', 'CHOICES_REQUIRED', 'REPLY_REVISE_WITH_OPEN_QUESTIONS', 'REPLY_INTENT_REQUIRED']);
+const REPLY_CALL_CODES = new Set(['REPLY_NOT_FROM_USER', 'REPLY_FLAGS_CONFLICT', 'CHOICES_REQUIRED', 'REPLY_REVISE_WITH_OPEN_QUESTIONS', 'REPLY_INTENT_REQUIRED']);
 const recover = (code, why, next) => {
   const last = code === 'FINISH_FAILED' ? lastFailure(root) : null;
   logFailureDetail(root, { code, why, next });
@@ -569,7 +570,6 @@ function autonomousRecovery(stageId, entry, result, questions) {
   return resumed.kind === 'spawn' || resumed.kind === 'recover' ? resumed : null;
 }
 
-export const NOTHING_DONE_FEEDBACK = 'The previous attempt stopped before doing this stage\'s work and changed nothing; its explanation is not a finding and is not passed on. Do the whole stage now from the assignment: read every input document you need (section by section when long), write and check the stage\'s documents, run every review the GUIDE requires, then submit. The size of the work is never a reason to return failed or blocked.';
 // Failed results are execution failures, not approval questions. Preserve their evidence and retry with bounded feedback.
 export const TACTICAL_RETRY_HINT = ' If required verification is blocked by preserved uncommitted changes outside this ticket that reference missing types, follow the tactical-code GUIDE rule: hand back to the owning ticket (blocked/DEPENDENCY_INCOMPLETE) instead of failing again.';
 const retryHint = (stageId) => canonicalStageId(stageId) === 'tactical-code' ? TACTICAL_RETRY_HINT : '';
@@ -1496,7 +1496,9 @@ function askedAt(asked) {
 // Refuse only when the transcript was read and shows no such message (or the text/window is unusable); an unreadable transcript is accepted and recorded as unverified.
 async function verifyUserReply(asked, declared, { what, gate, intents, code }) {
   const { inspectUserReply, describeReplySearch, summarizeReplySearch } = await import('../src/workflow/user-inputs.mjs');
-  const { matched, search } = await inspectUserReply({ root, text: declared.text ?? '', since: askedAt(asked), allowPlainReply: true });
+  const { matched: one, search } = await inspectUserReply({ root, text: declared.text ?? '', since: askedAt(asked), allowPlainReply: true });
+  // `reply` takes everything the user wrote since the question, so the words can be several messages put together.
+  const matched = one || (search?.outcome === 'no_matching_message' && declared.text === await userMessages({ root, since: askedAt(asked) }).catch(() => null));
   const refused = !matched && (search?.outcome === 'no_matching_message' || search?.outcome === 'empty_answer' || search?.outcome === 'invalid_window');
   if (refused) return { refusal: recover('REPLY_NOT_FROM_USER', `The ${what} reply was not recorded and ${asked.stage_id} was not relaunched: ${summarizeReplySearch(search)}. ${describeReplySearch(search, { gate })}`, `Show the user the current summary in Korean, ask them again, then run \`node .harness/scripts/harness.mjs reply --text <their new reply, verbatim> --intent ${intents}\`. The pending ask is kept.`) };
   if (matched) return { verification: null };

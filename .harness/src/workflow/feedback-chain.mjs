@@ -4,6 +4,11 @@ import { mergeScope, scopeFeedback } from './reopen-scope.mjs';
 import { RERUN_FEEDBACK, saidByUser, userWordsIn } from './answer-text.mjs';
 import { REWIND_NOTE } from './stage-reopen.mjs';
 
+export const NOTHING_DONE_FEEDBACK = 'The previous attempt stopped before doing this stage\'s work and changed nothing; its explanation is not a finding and is not passed on. Do the whole stage now from the assignment: read every input document you need (section by section when long), write and check the stage\'s documents, run every review the GUIDE requires, then submit. The size of the work is never a reason to return failed or blocked.';
+const GO_ON = 'The previous attempt stopped before it finished; its explanation is not a finding and is not passed on. Do what is still to do of what the user asks.';
+// "Do the whole stage" is for a stage nobody limited. Next to a request of the user it told the worker to do more than they had asked.
+const limited = (text, asked) => (asked ? text.replaceAll(NOTHING_DONE_FEEDBACK, GO_ON) : text);
+
 export const CHAIN_NEWEST_CAP = 3000;
 export const CHAIN_OLDER_CAP = 600;
 export const CHAIN_TOTAL_CAP = 8000;
@@ -17,7 +22,7 @@ export async function briefFeedback({ root, entry, inbound, full, path }) {
   const own = inbound.length > CHAIN_NEWEST_CAP ? `${inbound.slice(0, CHAIN_NEWEST_CAP)}... (trimmed)` : inbound;
   const open = asked.filter((text) => !own.includes(text)), words = [...new Set(userWordsIn(feedback))].filter((text) => !own.includes(text) && !open.includes(text)).map(saidByUser);
   // A request that failed on the way is still the whole job: a retry text that speaks of the stage does not widen it.
-  return [own, ...(open.length ? [`The user asked for the following, newest first, and no attempt has finished it. Do this and nothing beyond it, also where the text above speaks of the whole stage:\n${open.map(saidByUser).join('\n')}`] : []), ...(words.length ? [`The user said before:\n${words.join('\n')}`] : []), ...(full.trim() === own.trim() ? [] : [`Runner text about earlier attempts and changed documents is in ${path}. The commands of this stage tell what is left to do; you do not need it.`])].join('\n\n');
+  return [limited(own, open.length || words.length || userWordsIn(own).length), ...(open.length ? [`The user asked for the following, newest first, and no attempt has finished it. Do this and nothing beyond it, also where the text above speaks of the whole stage:\n${open.map(saidByUser).join('\n')}`] : []), ...(words.length ? [`The user said before:\n${words.join('\n')}`] : []), ...(full.trim() === own.trim() ? [] : [`Runner text about earlier attempts and changed documents is in ${path}. The commands of this stage tell what is left to do; you do not need it.`])].join('\n\n');
 }
 
 // Unresolved reasons of a stage: the inbound feedback and reopen scope of every earlier attempt since its last completed attempt.
@@ -61,6 +66,6 @@ export async function composeFeedbackChain({ root, entry, feedback, scope, recor
   if (!lines.length && scopeOut === scope) return { feedback, scope, asked };
   const added = scopeOut && scopeOut !== scope && !feedback.includes(scopeFeedback(scopeOut)) ? `\n\n${scopeFeedback(scopeOut)}` : '';
   const body = lines.length ? `\n\nUnresolved earlier feedback of this stage (attempts since its last completed attempt, newest first). Resolve these too:\n${lines.join('\n')}` : '';
-  return { feedback: `${feedback}${body}${added}`, scope: scopeOut, asked };
+  return { feedback: limited(`${feedback}${body}${added}`, asked.length || userWordsIn(feedback).length), scope: scopeOut, asked };
 }
 
