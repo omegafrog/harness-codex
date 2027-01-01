@@ -23,11 +23,12 @@ Split each activity of `activities` into flows. Nothing of the events yet: only 
 - `starts` and `ends` are happenings, not rules. The end of a flow is where its question is settled, not where its first step is done. Usually 3 to 8 per activity; do not cut one flow by outcome or refusal.
 - Every rule of the activity goes to the flow whose outcome it decides, to more than one only when it decides something different in each.
 - `meets`: rules of other activities (`activities`, `other_activities`) that something in this flow sets off or that forbid a step of it, such as a change that takes back an approval the flow needs. `[]` when there is none.
+- `other_flows`, when given, are told already, in other activities. What one of them tells (an ending, an action and its outcome, a check) is not told again here, under no other name either, also when a rule here adds a condition or an outcome to it. Compare each flow you are about to name with them by what happens in it. What a rule here adds to one of them goes to `into`: that `flow`, `what` then happens differently in it, complete enough to be done without this activity at hand, and the `decisions` and `rules` that say so. A decision that only changes what a rule of another activity tells (a use recorded, a limit) goes to `into` as well. Keep a flow here only for what none of them has (often 1 to 3), each with an `INV` or `EX` of this activity; a rule that goes wholly into other flows still stands in the flow here it is nearest to.
 - `without_flow`: decisions no activity here speaks of, with why.
 - An activity with `present` has its flows already: keep them by their names, and give the rules of `without_flow` in the input a place in them, or in a new flow.
 
 ```json
-{"job": "split", "flows": [{"biz": "BIZ-01", "name": "", "starts": "", "ends": "", "decisions": ["ISS-01"], "rules": ["INV-01", "EX-01"], "meets": ["INV-20"]}], "without_flow": [{"id": "ISS-02", "why": ""}]}
+{"job": "split", "flows": [{"biz": "BIZ-01", "name": "", "starts": "", "ends": "", "decisions": ["ISS-01"], "rules": ["INV-01", "EX-01"], "meets": ["INV-20"]}], "into": [{"flow": "BIZ-02: <name>", "what": "", "decisions": ["ISS-03"], "rules": ["INV-01"]}], "without_flow": [{"id": "ISS-02", "why": ""}]}
 ```
 
 ## `find`
@@ -42,7 +43,7 @@ You are the role on the card `role` and see no other role's answer. Walk through
 
 ## `timeline`
 
-`found` holds the notes of four roles. Put them on the timeline of each of `flows`: the usual course first, then each branch from where it leaves.
+`found` holds the notes of four roles; without it, find the events yourself in `activity` and `decisions`, every outcome and failure included. Put them on the timeline of each of `flows` (what `told_elsewhere` names is told there, not here): the usual course first, then each branch from where it leaves.
 
 - The same happening in other words is one event. `after`: the keys it follows; two events after the same one are a branch, each with its condition in `when`. Leave out what is no event by the words above.
 - Walk one concrete case along it: can each event happen there, and has everything happened that it needs? Where the roles got stuck, the timeline has a hole, or the rules forbid a step they also ask for, raise a gap and leave the hole. Compare with `activity` and `decisions` first, and join points that one answer settles.
@@ -69,7 +70,7 @@ No gap, whatever your role looks at:
 Tell `flow` in steps: add to its `events` the commands, actors, policies, information and rules. Correct their order where it is not possible.
 
 - `paths`: the first has the name of the flow and runs from its start to its end. A branch that takes steps of its own, and a stretch that is repeated (`each`: "질문마다"), is a further path. Tell each stretch once.
-- What one of `flows` tells by its start and end is not told again here: `run` it, and tell only what is special to this flow.
+- What one of `flows` tells by its start and end, or `told_elsewhere` names, is not told again here: `run` it, and tell only what is special to this flow.
 - A step is one of four: a command, a policy, `run` (another path or flow is gone through here, then the next step; `rules`: the lines of this flow that say what is special about going through it here), or `hotspot` (the `case` of a gap that is still open).
 - A command is given once, by one named actor, with EVERY event it can lead to in `events`: `when` says under which condition this one happens, `next` where it leads: empty for the next step, `끝` when the path ends at its last step, `중단` when it ends earlier and whoever ran it stops too (refused, not allowed), `돌아감` when it ends earlier and they go on, else the name of a path, of one of `flows`, or of one of `other_flows` in its full words. Never give the command again to tell another outcome of it.
 - When this flow runs another, that one does not lead back here. What a run flow does already (choose, request, compare, keep) is not decided again before or after it; `does` lists its commands.
@@ -117,7 +118,7 @@ A present flow is changed by what changes in it; everything you do not name stay
 The roles read `present`, one flow; `points` is what they object to. Do each point unless a rule or a decision speaks against it. Return only what changes, as `edits` says. A step no point speaks of stays as it is.
 
 - `dropped`: each event that is gone or has other words now, in its former words, with the point that asks for it.
-- `answers`, one per point: `done` with what you changed, or `done: false` with the rule that speaks against it. A point that no rule speaks against but that takes a change of another flow too: `done: false`, and in `other` which flow has to change and how; it is then done with both in view.
+- `answers`, one per point: `done` with what you changed, or `done: false` with the rule that speaks against it. A point that takes a change of another flow too: do here what this flow can do and say `done: true`, and in `other` which flow (`"BIZ-01: <name>"` in another activity) has to change and how; only when nothing can be done here alone, `done: false`. What has to follow wherever something happens (a use is recorded, a limit compared) is one policy here, set off by what happens there, and no change of those flows.
 
 ```json
 {"job": "", "edits": [], "paths": [], "removed": [], "dropped": [{"event": "", "point": "P1"}], "left_out": [], "gaps": [], "answers": [{"point": "P1", "done": true, "answer": "", "other": ""}]}
@@ -125,19 +126,23 @@ The roles read `present`, one flow; `points` is what they object to. Do each poi
 
 ## `update`
 
-The activity's rules changed (`changed`: each with its text `before` and `now`), or the user asked for `changes`. `present` holds its flows as they stand. Return in `flows` only those that change, by `name`, each with only what changes in it, as `edits` says, and `starts` or `ends` when they change. A new flow comes whole in the form of `build`, with `starts` and `ends`. What now happens differently has to show in the steps. `without_step` are lines no step has yet: give each its step, or name it in `untouched`. When the flows do already what `changes` asks for, return no flow and say in `already` which flow and path does it.
+The activity's rules changed (`changed`: each with its text `before` and `now`), or the user asked for `changes`. `present` holds its flows as they stand; those of `unchanged` stay. Return in `flows` only those that change, by `name`, each with only what changes in it, as `edits` says, and `starts` or `ends` when they change. A new flow comes whole in the form of `build`, with `starts` and `ends`. What now happens differently has to show in the steps. `without_step` are lines no step has yet: give each its step, or name it in `untouched`. When the flows do already what `changes` asks for, return no flow and say in `already` which flow and path does it. What is asked about our own work (which document or model to make next, when to stop) is nothing that happens in the business: it gets no flow. `gone`: a present flow that tells such work, or only what another flow tells, with why; a line of a rule that stood only there goes to the flow it belongs to.
 
 `untouched`: changed rules after which nobody acts differently, with why. `gaps`: only what the changed rules themselves open. A change that only writes down an answer of `decided` opens nothing new; raise it only when it contradicts another rule, and name both.
 
 `beyond`: the rules of `changed` whose change says something that no `decision` of `decided` says; the roles look at those. `[]` when the changes only write down what was decided.
 
 ```json
-{"job": "", "flows": [{"name": "", "edits": [], "paths": [], "removed": [], "left_out": []}], "untouched": [{"rule": "INV-01", "why": ""}], "beyond": [], "already": "", "gaps": []}
+{"job": "", "flows": [{"name": "", "edits": [], "paths": [], "removed": [], "left_out": []}], "gone": [{"flow": "", "why": ""}], "untouched": [{"rule": "INV-01", "why": ""}], "beyond": [], "already": "", "gaps": []}
 ```
 
 ## `probe`
 
-You are the role on the card `role` and see no other role's answer. The rules in `changed` changed after the roles last looked (`before` and `now`; `null`: unknown, new or removed). Find what the changed rules leave open, with the eyes of your role (`look`): also when one of them meets an unchanged rule of `activities` or an event of `other_events` that is under way or already past.
+You are the role on the card `role` and see no other role's answer. The rules in `changed` changed after the roles last looked (`now`, and in `before` the lines that are gone; `null`: unknown, new or removed). `pictures` holds the flows that changed with them and those of new activities, in the form `read` describes. You look once, with the eyes of your role (`look`), for two things.
+
+`points`: what a picture has to be put right for, found as `read` says: walk one case along every path. Above all: does each changed rule come out in the steps to its last line, also when its case arises in the middle of something else? Does a person or the service do there what is another's to do? Is the same stretch told in two flows, here or in `other_flows`? Then name the one that should run the other. `stance` is `agree`, `amend` or `reject` as in `read`.
+
+`gaps`: what the changed rules leave open, also when one meets an unchanged rule of `activities` or one of `other_flows` that is under way or already past. A rule that is clear and only missing in a picture is a point, no gap.
 
 - Raise only a point that a changed rule opens; an unchanged rule was looked at before. `decided` is settled: raise none of it again.
 - `answered` was judged before the change. Go through it: when a changed rule makes an `answer` untrue, name its id in `outdated`, and raise the point only when the rules now leave it open. The rest stays settled.
@@ -145,15 +150,16 @@ You are the role on the card `role` and see no other role's answer. The rules in
 - A gap has the form of `gaps`. `refs` starts with the changed rule and names only rules of `activities`.
 
 ```json
-{"job": "", "outdated": [], "gaps": [{"case": "", "problem": "", "kind": "missing", "refs": ["INV-01"], "options": [{"id": "O1", "label": "", "rule": "", "effect": "", "example": "", "keeps": false}, {"id": "O2", "label": "", "rule": "", "effect": "", "example": "", "keeps": false}]}]}
+{"job": "", "stance": "amend", "points": [{"biz": "BIZ-01", "flow": "", "where": "", "problem": "", "should": ""}], "outdated": [], "gaps": [{"case": "", "problem": "", "kind": "missing", "refs": ["INV-01"], "options": [{"id": "O1", "label": "", "rule": "", "effect": "", "example": "", "keeps": false}, {"id": "O2", "label": "", "rule": "", "effect": "", "example": "", "keeps": false}]}]}
 ```
 
 ## `check`
 
-`gaps` are points somebody took for open. Compare each with the whole of `requirements`, other activities, the common sections and what the stakeholders decided (`ISS`, at its end) included. Judge every point by itself; raise no new one.
+`gaps` are points somebody took for open. Compare each with the whole of `requirements`, other activities, the common sections and what the stakeholders decided (`ISS`) and the user wants (at its end) included. Judge every point by itself; raise no new one.
 
 - `answered`: the rules already tell what happens in this `case`, also when a wider rule covers it. "Only A does it" answers whether others may; "X → stop" answers what comes after X; what is left out on purpose is an answer too. `answered_by`: the rules with the words that say it. `answer`: what then happens, in one short sentence. When all you can say is that the rules do not settle it, the point is `open`.
 - Work point by point: find the rules that come nearest to the `case` (failure cases, "who" lines and what is left out included) and apply them to it as they stand. `answered` when they lead to one result, even if another result would be better.
+- A rule that tells the usual order ("after X, show Y") says nothing about a `case` in which something comes before X: look for what settles that, in the words of the user too, and when nothing does the point is `open`. `answer` has to say what happens in this `case`, not in the usual one.
 - Rules that list conditions, steps or people list them all. A further condition, function, limit or exception they do not mention does not exist; to wish for one opens nothing. A point that is no gap by the list under `gaps` is `answered` by the rule that says who acts, or by the wider rule.
 - `open`: the rules as they stand allow two different results, contradict each other, or can be read in two ways. `nearest` is the nearest rule, `both` the two results that each fit every present rule (with a contradiction: each fits one of the two). A result that needs a function or condition nobody wrote down does not fit. When you cannot name two, the point is `answered`. For each option that would make a present rule untrue, or bring in what the rules leave out on purpose (another way in where the rules name one, the effect of a function they exclude), name it in `against` with those rules; otherwise `[]`. With two contradicting rules, name for each option the rule it gives up.
 - `rule` is an id of the requirements and `quote` one line of it, copied word for word.
