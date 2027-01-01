@@ -18,7 +18,7 @@ import { sectionErrors } from './harness-check.mjs';
 
 const USAGE = `Usage: harness-design-part.mjs <command> --execution-id <the execution id of your assignment>
   next   [--biz <BIZ-nn>]         names the part to do now and what to read for it
-  model  --biz <BIZ-nn or name> [--change user|<file>] [--show]  has the model of an activity made, compared with the rules and put right; --change: the words of the user about a model that is there, the word user takes them from the assignment; --show: pauses right after
+  model  --biz <BIZ-nn or name> [--change user|<file>]  has the model of an activity made, compared with the rules and put right; --change: the words of the user about a model that is there, the word user takes them from the assignment and pauses right after
   pause  --part <part> [--partly] checks the part and writes the question that shows it to the user; --partly: activities are left
   accept --part <part> [--whole]  records that the user goes on; --whole: to the end without another stop
 `;
@@ -45,7 +45,7 @@ async function main() {
   if (command === 'model') {
     const biz = modelling.named(flag('biz')), wish = flag('change') === null ? null : flag('change') === 'user' ? await wordsOfUser(root, execution) : (await readFile(flag('change'), 'utf8')).trim();
     const made = await modelling.make(biz, wish || null, points);
-    if (!made.kept || !rest.includes('--show')) return print(made);
+    if (!made.kept || flag('change') !== 'user') return print(made);
     const { next: _, left: __, ...done } = made;
     return print({ ...done, ...await showModels(true) });
   }

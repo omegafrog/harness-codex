@@ -275,7 +275,7 @@ test('the command makes the models of one activity after the other, and stops ea
   assert.match(readFileSync(later('pause', '--part', 'domain-model').document, 'utf8'), /연장 이유까지 지킨다/);
   // One command takes the words of the user from the assignment, has them done and writes the question.
   put('.io/runtime/executions/e3/feedback.json', JSON.stringify({ feedback: 'x', inbound: '연장 날짜도 남겨 줘. 나머지는 그대로 둬.', from_user: true }));
-  const third = (...args) => { const done = spawnSync(process.execPath, [script, 'model', '--biz', ...args, '--show', '--execution-id', 'e3'], { cwd: root, encoding: 'utf8' }); try { return JSON.parse(done.stdout); } catch { return done.stderr; } }, say = (answer) => writeFileSync(join(root, '.io/runtime/executions/e3/subagents.jsonl'), `${JSON.stringify({ event: 'SubagentStop', agent_type: 'stakeholder_persona', result: JSON.stringify(answer) })}\n`, { flag: 'a' });
+  const third = (...args) => { const done = spawnSync(process.execPath, [script, 'model', '--biz', ...args, '--execution-id', 'e3'], { cwd: root, encoding: 'utf8' }); try { return JSON.parse(done.stdout); } catch { return done.stderr; } }, say = (answer) => writeFileSync(join(root, '.io/runtime/executions/e3/subagents.jsonl'), `${JSON.stringify({ event: 'SubagentStop', agent_type: 'stakeholder_persona', result: JSON.stringify(answer) })}\n`, { flag: 'a' });
   assert.match(third('없는 업무', '--change', 'user'), /takes one of: BIZ-01 대출/);
   const user = ['대출', '--change', 'user'], words = input(third(...user));
   assert.equal(words.wish, '연장 날짜도 남겨 줘. 나머지는 그대로 둬.');
