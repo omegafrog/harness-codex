@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { DESIGN_PARTS_GUIDE, acceptDesignPart, designByPart, designPartStep, openDesignPart, partDocument, partQuestion, staleIds, startDesignParts } from '../.harness/src/workflow/design-parts.mjs';
-import { contextModels, designWithModels, groupProblems, handedTypes, keptModel, mergedReply, modelDocument, completedReply, missingTypes, modelInput, settledGroups, modelProblems, modelTask, near, numberedGroups, receivedTypes, settled } from '../.harness/src/workflow/design-model.mjs';
+import { askedKeepers, contextModels, designWithModels, keeperInput, keepersOf, reliedOn, groupProblems, handedTypes, keptModel, mergedReply, modelDocument, completedReply, missingTypes, modelInput, settledGroups, modelProblems, modelTask, near, numberedGroups, receivedTypes, settled } from '../.harness/src/workflow/design-model.mjs';
 import { openFindings, reviewInput, reviewProblems } from '../.harness/src/workflow/model-review.mjs';
 import { activities } from '../.harness/src/stakeholders/event-storming.mjs';
 import { checkRuleCoverage, evaluateTacticalDesignGate, readContextDesign } from '../.harness/src/workflow/domain-model-gate.mjs';
@@ -402,4 +402,27 @@ test('each fact of a group has a place, and what is handed over has somebody who
   assert.match(two('Loan.period.nothing', 'Loan.extend(checked.nothing) < Desk.check'), /has no part nothing[\s\S]*has no part nothing/);
   const named = settled({ models: [{ name: 'Loan', groups: [{ id: 'G1' }], operations: [{ name: 'extend', rules: ['INV-01.1', 'INV-77'] }] }] }, groups);
   assert.deepEqual(named.models[0].operations[0].rules, ['INV-01.1'], 'a rule only named in passing is no reason to send the message back');
+});
+
+test('a rule may be kept by the model of another context that holds the fact', () => {
+  const task = modelTask(STORM, parts(), 'BIZ-01'), groups = [{ id: 'G1', about: '연장', rules: ['INV-01.1'], facts: ['연체'], kept_by: 'fact', breaks: '어긋난다' }, { id: 'G2', about: '횟수', rules: ['INV-01.2'], facts: ['횟수'], kept_by: 'fact', breaks: '어긋난다' }];
+  const there = [{ biz: 'BIZ-02', name: '반납', context: 'other', models: [{ name: 'Counter', korean: '횟수', kind: 'aggregate', purpose: '횟수를 센다', fields: [{ name: 'count', type: 'Integer' }], operations: [operation('add', { does: '한 번만 늘린다' })] }, { ...PERIOD }] }], keepers = keepersOf(there);
+  const reply = (by) => ({ models: LOANS({ ...LOAN, groups: [{ id: 'G1', facts: ['Loan.period'] }], operations: [{ ...EXTEND, judged: [] }] }), reactions: [{ policy: 'P1', calls: 'Loan.extend' }], actor_steps: [], kept_by_others: [{ rules: ['INV-01.2'], by }] });
+  const found = (by) => modelProblems(task, settled(reply(by), groups), [], groups, { keepers }).join('\n');
+  assert.equal(found('BIZ-02 Counter.add'), '');
+  assert.match(found('BIZ-02 Counter.drop'), /kept_by_others: `by` names an operation/);
+  assert.match(JSON.stringify(keeperInput(keepers)), /holds count; add"/);
+  assert.match(JSON.stringify(keeperInput(keepers, keepers)), /count: Integer; add\(.*한 번만 늘린다/);
+  const made = { ...keptModel(task, reply('BIZ-02 Counter.add'), 'library', groups, [], keepers) }, entries = [made, { ...there[0], reactions: [], actor_steps: [], elsewhere: {}, models: there[0].models.map((model) => ({ ...model, groups: [], operations: model.operations.map((item) => ({ ...item, rules: [], judged: [], steps: [], events: [] })) })) }];
+  assert.deepEqual(reliedOn(entries, 'BIZ-02'), { 'Counter.add': ['INV-01.2 연장: 연장은 한 번만'] });
+  assert.deepEqual([missingTypes(entries).filter((item) => /Counter/.test(item)), missingTypes([made]).filter((item) => /Counter/.test(item))], [[], ['BIZ-01: Counter.add']]);
+  const document = modelDocument(entries);
+  assert.match(document, /### 다른 업무의 모델이 지키는 규칙\n\n- `Counter\.add` \(BIZ-02 반납\)[\s\S]*### 다른 업무를 위해 지키는 규칙\n\n- `Counter\.add` \(BIZ-01 대출\)/);
+  assert.match(designWithModels('', [made], 'p1'), /반납\(BIZ-02\)의 Counter\.add이 지킨다|INV-01/);
+  assert.deepEqual(askedKeepers(made.reply, keepers).length, 1);
+  const input = reviewInput(task, made.models, made.reply, { context: 'library', keepers });
+  assert.deepEqual([input.kept_by_others.length, Object.keys(input.models_of_other_contexts)], [1, ['BIZ-02 반납']]);
+  const answer = (kept) => reviewProblems(task, made.models, { kept, findings: [], from_elsewhere: [], unasked: [] }, null, made.reply, keepers).join();
+  assert.equal(answer({ 'INV-01.1': 'Loan.extend', 'INV-01.2': 'BIZ-02 Counter.add' }), '');
+  assert.match(answer({ 'INV-01.1': 'Loan.extend' }), /INV-01\.2 is neither/, 'what is left to another model is judged too');
 });

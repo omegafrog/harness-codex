@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { cliContext } from '../../.harness/src/workflow/cli-context.mjs';
 import { MODEL_METHOD, acceptDesignPart, designPartStep, modelQuestion, openDesignPart, partDocument, partQuestion, staleIds } from '../../.harness/src/workflow/design-parts.mjs';
 import { recordSectionCheck } from '../../.harness/src/workflow/section-check-record.mjs';
-import { MODEL_STEPS, againstProblems, classText, completedReply, contextModels, designWithModels, groupInput, groupProblems, handedTypes, keptModel, linesDigest, list, mergedReply, modelDocument, modelInput, modelProblems, modelTask, missingTypes, modelsNamed, near, numberedGroups, settled, settledGroups, wordsFor } from '../../.harness/src/workflow/design-model.mjs';
+import { MODEL_STEPS, againstProblems, classText, completedReply, contextModels, designWithModels, groupInput, groupProblems, handedTypes, keeperInput, keepersOf, keptModel, askedKeepers, reliedOn, linesDigest, list, mergedReply, modelDocument, modelInput, modelProblems, modelTask, missingTypes, modelsNamed, near, numberedGroups, settled, settledGroups, wordsFor } from '../../.harness/src/workflow/design-model.mjs';
 import { MODEL_LOOKS, openFindings, reviewInput, reviewProblems } from '../../.harness/src/workflow/model-review.mjs';
 import { findExecutionInput } from '../../.harness/src/workflow/execution-input.mjs';
 import { runRoles } from '../../.harness/src/stakeholders/run-roles.mjs';
@@ -115,7 +115,7 @@ async function models({ root, planSetId, home, storm, document, execution }) {
     const save = (change) => updateLedger(path, (before) => ({ ledger: { ...before, ...change(before ?? {}) } }));
     const failed = (answer) => { process.exitCode = 1; return answer; };
     for (;;) {
-      const ledger = await readLedger(path), entry = ledger?.activities?.[biz], current = (await kept()).some((item) => item.biz === biz), around = await others(biz), elsewhere = (await kept()).filter((item) => item.context !== context), handed = handedTypes(elsewhere);
+      const ledger = await readLedger(path), entry = ledger?.activities?.[biz], current = (await kept()).some((item) => item.biz === biz), around = await others(biz), elsewhere = (await kept()).filter((item) => item.context !== context), handed = handedTypes(elsewhere), keepers = keepersOf(elsewhere), relied = reliedOn(elsewhere, biz);
       const begun = ledger?.drafts?.[biz];
       // An attempt that failed half way leaves its draft; the next one with the same words goes on from there.
       const draft = begun?.digest === wanted.digest && (begun.execution === execution || begun.wish === wish) ? begun : null;
@@ -136,11 +136,13 @@ async function models({ root, planSetId, home, storm, document, execution }) {
         const words = [wish ?? draft?.wish, ...findings.map((item) => `${item.at} ${item.still ?? item.case}`)].join(' '), close = (items) => (change ? near(items, base, words) : items);
         const named = handed.map((item) => ({ ...item, activity: elsewhere.find((entry) => entry.biz === item.biz).name }));
         const input = modelInput(wanted, { context, groups, others: close(around), handed: close(named), present: base, left: draft ? [] : list(entry?.open), open: points.filter((point) => point.startsWith(`${biz} `)) });
+        const lending = askedKeepers(base, keepers), nearby = change ? [...new Set([...lending, ...near(keepers, null, words)])] : keepers;
+        Object.assign(input, keeperInput(nearby, change ? nearby : []), Object.keys(relied).length ? { others_rely_on: relied } : {});
         // Who puts right what a reader found gets the models and flows it speaks of.
         if (findings.length) Object.assign(input, { present_model: { ...input.present_model, models: modelsNamed(list(base.models), findings.map((item) => item.at)) }, classes: list(base.models).map(classText).join('\n\n'), findings, flows: reviewInput(wanted, [], base, { context, before: { findings } }).flows });
         const whole = (reply) => { const merged = mergedReply(change ? base : null, reply); return Array.isArray(merged?.models) ? settled(merged, groups, around) : merged; };
         const turn = draft ? `-${draft.looks + 1}` : '';
-        const done = await asks(`model-${biz}${turn}`, { guide: MODEL_METHOD, sections: change ? ['models', 'change'] : ['models'], words: wordsFor(wanted, glossary), ...input, ...(wish && !draft ? { wish } : {}) }, (reply) => (wish && !draft && reply?.against ? againstProblems(wanted, reply) : modelProblems(wanted, whole(reply), around, groups, { wish: wish ?? draft?.wish, base, handed })), (earlier, later) => completedReply(change ? base : null, earlier, later));
+        const done = await asks(`model-${biz}${turn}`, { guide: MODEL_METHOD, sections: change ? ['models', 'change'] : ['models'], words: wordsFor(wanted, glossary), ...input, ...(wish && !draft ? { wish } : {}) }, (reply) => (wish && !draft && reply?.against ? againstProblems(wanted, reply) : modelProblems(wanted, whole(reply), around, groups, { wish: wish ?? draft?.wish, base, handed, keepers })), (earlier, later) => completedReply(change ? base : null, earlier, later));
         if (!done.answer) return failed(done);
         if (list(done.answer.against).length && wish && !draft) return { against_the_rules: done.answer.against, next: 'no model was changed: return blocked / DEPENDENCY_INCOMPLETE with owner_stage requirements and in dependency_gap the words of the user as they are and these rules' };
         const reply = whole(done.answer), asked = [...(wish ? [{ id: 'F1', wish: true, rules: [], at: '', case: wish, needs: wish }] : []), ...(wish ? list(entry?.open).map(({ rules, at, case: situation, needs, still }, index) => ({ id: `F${index + 2}`, rules, at, case: still ?? situation, needs })) : [])];
@@ -148,10 +150,10 @@ async function models({ root, planSetId, home, storm, document, execution }) {
         await save((before) => ({ drafts: { ...before.drafts, [biz]: { execution, digest: wanted.digest, wish: draft?.wish ?? wish ?? null, touched: [...new Set([...list(draft?.touched), ...list(done.answer.changed).map((model) => model.name), ...list(done.answer.removed)])], noticed: list(draft?.noticed), reply, changed: list(done.answer.changed).map((model) => model.name), looked: false, looks: draft?.looks ?? (change ? 1 : 0), findings: draft ? findings : change ? asked : [], last: draft?.last ?? asked.length } } }));
         continue;
       }
-      const made = keptModel(wanted, draft.reply, context, groups, handed);
+      const made = keptModel(wanted, draft.reply, context, groups, handed, keepers);
       if (!draft.looked) {
         const before = draft.looks ? draft : null, models = contextModels([...(await kept()).filter((item) => item.biz !== biz && item.context === context), made]).filter((model) => made.models.some((item) => item.name === model.name));
-        const done = await asks(`review-${biz}${before ? `-${draft.looks + 1}` : ''}`, reviewInput(wanted, models, draft.reply, { context, before, others: around, handed: before ? near(handed.map((item) => ({ ...item, activity: elsewhere.find((entry) => entry.biz === item.biz).name })), draft.reply, draft.wish) : handed, changed: list(draft.reply.models).filter((model) => draft.changed.includes(model.name)) }), (answer) => reviewProblems(wanted, models, answer, before, draft.reply));
+        const done = await asks(`review-${biz}${before ? `-${draft.looks + 1}` : ''}`, reviewInput(wanted, models, draft.reply, { context, before, others: around, handed: before ? near(handed.map((item) => ({ ...item, activity: elsewhere.find((entry) => entry.biz === item.biz).name })), draft.reply, draft.wish) : handed, keepers, relied, changed: list(draft.reply.models).filter((model) => draft.changed.includes(model.name)) }), (answer) => reviewProblems(wanted, models, answer, before, draft.reply, keepers));
         if (!done.answer) return failed(done);
         const open = openFindings(done.answer, before, around), looks = draft.looks + 1, end = !open.length || looks >= MODEL_LOOKS, noticed = [...list(draft.noticed), ...list(before && done.answer.noticed)];
         await save((now) => ({ drafts: { ...now.drafts, [biz]: end ? undefined : { ...draft, looked: true, looks, noticed, findings: open, last: Math.max(draft.last, ...open.map((item) => Number(item.id.slice(1)))) } },
