@@ -87,6 +87,11 @@ export const keepersOf = (entries) => entries.flatMap((entry) => entry.models.fi
 const byParts = (by) => { const [, biz, name, operation] = /^(?:(BIZ-\d+)[\s:]+)?(\w+)\.(\w+)(?:\(.*\))?$/.exec(oneLine(String(by ?? ''))) ?? []; return { biz, name, operation }; };
 export const keeperFor = (by, keepers) => { const { biz, name, operation } = byParts(by); return keepers.find((item) => item.name === name && (!biz || item.biz === biz) && item.operations.some((one) => one.name === operation)) ?? null; };
 const lentLines = (reply) => list(reply?.kept_by_others).flatMap((item) => list(item?.rules));
+// A command goes with its rules: one whose rules a model elsewhere keeps, or that is named there, is taken by it.
+export function lentSteps(task, item) {
+  const steps = list(task.flows).flatMap((flow) => flow.paths.flatMap((path) => path.steps)).filter((step) => step.command && [...list(step.rules), ...list(step.events).flatMap((event) => list(event.rules))].some((ref) => list(item?.rules).includes(ref)));
+  return unique([...list(item?.steps), ...steps.map((step) => step.id)]);
+}
 export function keeperInput(keepers, whole = []) {
   const line = (item) => `${item.name} ${item.korean}: ${oneLine(item.purpose ?? '')}; ${whole.includes(item) ? `holds ${item.fields.map((field) => `${field.name}: ${field.type}`).join(', ') || 'nothing'}; ${item.operations.map((one) => `${signature(one)} (${oneLine(one.does)}${list(one.rejects).map((no) => `; ${no.error}: ${oneLine(no.when)}`).join('')})`).join('; ')}` : `holds ${item.fields.map((field) => field.name).join(', ') || 'nothing'}; ${item.operations.map((one) => one.name).join(', ')}`}`;
   return keepers.length ? { models_of_other_contexts: Object.fromEntries(unique(keepers.map((item) => item.biz)).map((biz) => [`${biz} ${keepers.find((item) => item.biz === biz).activity}`, keepers.filter((item) => item.biz === biz).map(line)])) } : {};
@@ -224,7 +229,7 @@ export function modelProblems(task, reply, others = [], groups = null, { wish = 
     if (model.kind === 'enum' && (list(model.values).length + (earlier ? 1 : 0) < 2 || list(model.values).some((item) => !UPPER.test(item?.name ?? '') || !filled(item?.means)))) say(`${at}: \`values\` needs two or more values with \`name\` (UPPER_CASE) and \`means\``);
     for (const item of list(model.fields)) if (!CAMEL.test(item?.name ?? '') || !filled(item?.type) || !filled(item?.means)) say(`${at}: each of \`fields\` needs \`name\` (camelCase), \`type\` and \`means\``);
     for (const item of [...list(model.fields).map((field) => [field?.name, field?.type]), ...list(model.operations).flatMap((operation) => [...list(operation?.params).map((param) => [`${operation?.name}(${param?.name})`, param?.type]), [`${operation?.name} returns`, operation?.returns]])]) if (filled(item[1])) for (const problem of typeProblems(item[1])) say(`${at}.${item[0]}: ${problem}`);
-    for (const item of list(model.refers)) if (!declared.has(item?.model) || !filled(item?.why)) say(`${at}: \`refers\` names a model that is declared here or by another activity (a model of another context is declared with kind outside), and why: ${item?.model ?? ''}`);
+    for (const item of list(model.refers)) if (!(declared.has(item?.model) || keepers.some((one) => [one.name, `${one.biz} ${one.name}`].includes(oneLine(String(item?.model ?? ''))))) || !filled(item?.why)) say(`${at}: \`refers\` names a model that is declared here or by another activity (a model of another context is declared with kind outside), and why: ${item?.model ?? ''}`);
     if (!list(model.operations).length && !['value', 'enum'].includes(model.kind) && !earlier) say(`${at}: \`operations\` is empty: a model that does nothing keeps no rule`);
     const ops = list(model.operations).map((item) => item?.name);
     for (const name of unique(ops.filter((name, index) => ops.indexOf(name) !== index))) say(`${at}.${name} is declared twice`);
@@ -252,18 +257,18 @@ export function modelProblems(task, reply, others = [], groups = null, { wish = 
     if (!owners.length && !outside.has(line.ref)) say(`No model keeps ${line.ref} (${line.title}: ${line.line})`);
     if (owners.length > 1) say(`${line.ref} is kept by ${owners.join(' and ')}: one model keeps a rule, the others ask it or take its result`);
   }
-  const taken = every(models, (operation) => list(operation.steps)), stepIds = new Set(task.commands.map((item) => item.id)), aside = list(reply?.actor_steps);
+  const taken = every(models, (operation) => list(operation.steps)), stepIds = new Set(task.commands.map((item) => item.id)), aside = list(reply?.actor_steps), lent = new Set(list(reply?.kept_by_others).flatMap((item) => lentSteps(task, item)));
   for (const { item, at } of taken) if (!stepIds.has(item)) say(`${at}: there is no command ${item}`);
   for (const item of aside) if (!stepIds.has(item?.step) || !filled(item?.why)) say(`actor_steps: each needs \`step\` (a command id) and \`why\` no model has to know of it: ${item?.step ?? ''}`);
   for (const command of task.commands) {
     const by = taken.filter((entry) => entry.item === command.id).map((entry) => entry.at), left = aside.some((item) => item?.step === command.id);
-    if (!by.length && !left) say(`No operation takes ${command.id} (${command.actor}: ${command.command}); a command no model has to know of goes into \`actor_steps\` with the reason`);
+    if (!by.length && !left && !lent.has(command.id)) say(`No operation takes ${command.id} (${command.actor}: ${command.command}); a command no model has to know of goes into \`actor_steps\` with the reason`);
     if (by.length && left) say(`${command.id} is taken by ${by.join(', ')} and listed in actor_steps too`);
   }
   for (const { item, at } of every(models, (operation) => list(operation.events))) if (!task.events.some((event) => event.id === item && taken.some((entry) => entry.at === at && entry.item === event.command))) say(`${at}: ${item} is not an event of a command it takes`);
   const operations = new Set([...models, ...others].flatMap((model) => list(model?.operations).map((operation) => `${model.name}.${operation?.name}`)));
   for (const policy of task.policies) if (!list(reply?.reactions).some((item) => item?.policy === policy.id)) say(`\`reactions\` misses ${policy.id} (${policy.policy})`);
-  for (const item of list(reply?.reactions)) if (!task.policies.some((policy) => policy.id === item?.policy) || !operations.has(item?.calls)) say(`reactions: \`policy\` is a policy id and \`calls\` a declared Model.operation: ${item?.policy ?? ''} → ${item?.calls ?? ''}`);
+  for (const item of list(reply?.reactions)) if (!task.policies.some((policy) => policy.id === item?.policy) || !(operations.has(item?.calls) || keeperFor(item?.calls, keepers))) say(`reactions: \`policy\` is a policy id and \`calls\` a declared Model.operation: ${item?.policy ?? ''} → ${item?.calls ?? ''}`);
   return problems;
 }
 
@@ -414,7 +419,7 @@ export function keptModel(task, reply, context, groups = [], handed = [], keeper
       steps: list(operation.steps).map((id) => { const { actor, command } = task.commands.find((item) => item.id === id); return { actor, command }; }), events: madeBy(task, models, model, operation) })) })),
     reactions: list(reply.reactions).map((item) => ({ policy: task.policies.find((policy) => policy.id === item.policy).policy, calls: item.calls })),
     actor_steps: list(reply.actor_steps).map((item) => { const { actor, command } = task.commands.find((step) => step.id === item.step); return { actor, command, why: item.why }; }),
-    no_model: list(reply.no_model).map((item) => ({ rules: item.rules.map(line), why: item.why })), ...(list(reply.kept_by_others).length ? { kept_by_others: reply.kept_by_others.map((item) => { const keeper = keeperFor(item.by, keepers); return { rules: item.rules.map(line), biz: keeper.biz, activity: keeper.activity, at: `${keeper.name}.${byParts(item.by).operation}` }; }) } : {}), elsewhere: task.elsewhere };
+    no_model: list(reply.no_model).map((item) => ({ rules: item.rules.map(line), why: item.why })), ...(list(reply.kept_by_others).length ? { kept_by_others: reply.kept_by_others.map((item) => { const keeper = keeperFor(item.by, keepers); const commands = lentSteps(task, item).filter((id) => !every(models, (operation) => list(operation.steps)).some((entry) => entry.item === id)).flatMap((id) => task.commands.filter((one) => one.id === id)).map(({ actor, command }) => ({ actor, command })); return { rules: item.rules.map(line), ...(commands.length ? { commands } : {}), biz: keeper.biz, activity: keeper.activity, at: `${keeper.name}.${byParts(item.by).operation}` }; }) } : {}), elsewhere: task.elsewhere };
 }
 
 // The models of a context, each once: an activity that adds to a model another one declared gives only what it adds.
@@ -476,7 +481,7 @@ export function modelDocument(entries) {
     if (entry.actor_steps.length) out.push('### 모델이 알 필요 없는 커맨드', '', ...entry.actor_steps.map((item) => `- ${item.actor} — ${item.command}: ${oneLine(item.why)}`), '');
     if (list(entry.no_model).length) out.push('### 모델에 넣지 않은 규칙', '', ...entry.no_model.map((item) => `- ${unique(item.rules.map((rule) => `${rule.rule} ${rule.title}`)).join(', ')}: ${oneLine(item.why)}\n${item.rules.map((rule) => `  - ${rule.line}`).join('\n')}`), '');
     const ruleList = (rules) => rules.map((rule) => `  - ${rule.rule} ${rule.title}: ${rule.line}`).join('\n'), asked = entries.flatMap((other) => list(other.kept_by_others).filter((item) => item.biz === entry.biz).map((item) => ({ ...item, from: `${other.biz} ${other.name}` })));
-    if (list(entry.kept_by_others).length) out.push('### 다른 업무의 모델이 지키는 규칙', '', ...entry.kept_by_others.map((item) => `- \`${item.at}\` (${item.biz} ${item.activity})\n${ruleList(item.rules)}`), '');
+    if (list(entry.kept_by_others).length) out.push('### 다른 업무의 모델이 지키는 규칙', '', ...entry.kept_by_others.map((item) => `- \`${item.at}\` (${item.biz} ${item.activity})\n${[...list(item.commands).map((one) => `  - 커맨드: ${one.actor} — ${one.command}`), ruleList(item.rules)].join('\n')}`), '');
     if (asked.length) out.push('### 다른 업무를 위해 지키는 규칙', '', ...asked.map((item) => `- \`${item.at}\` (${item.from})\n${ruleList(item.rules)}`), '');
     const where = every(entry.models, (operation) => [...operation.rules, ...operation.judged.flatMap((item) => item.rules)]), rules = unique(where.map(({ item }) => `${item.rule} ${item.title}`));
     out.push('### 규칙이 들어간 곳', '', '| 규칙 | 지키는 동작 |', '|---|---|', ...rules.map((rule) => `| ${rule} | ${unique(where.filter(({ item }) => `${item.rule} ${item.title}` === rule).map(({ at }) => at)).join(', ')} |`), '');

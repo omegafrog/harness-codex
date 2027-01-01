@@ -411,6 +411,9 @@ test('a rule may be kept by the model of another context that holds the fact', (
   const found = (by) => modelProblems(task, settled(reply(by), groups), [], groups, { keepers }).join('\n');
   assert.equal(found('BIZ-02 Counter.add'), '');
   assert.match(found('BIZ-02 Counter.drop'), /kept_by_others: `by` names an operation/);
+  const all = { ...reply('BIZ-02 Counter.add'), models: LOANS({ ...LOAN, groups: [{ id: 'G1', facts: ['Loan.period'] }], refers: [{ model: 'BIZ-02 Counter', why: '횟수를 묻는다' }], operations: [{ ...EXTEND, judged: [], steps: [] }] }), reactions: [{ policy: 'P1', calls: 'BIZ-02 Counter.add' }] };
+  assert.equal(modelProblems(task, settled(all, groups), [], groups, { keepers }).join('\n'), '', 'the command, the policy and the reference go to that model too');
+  assert.match(modelDocument([keptModel(task, all, 'library', groups, [], keepers)]), /`Counter\.add` \(BIZ-02 반납\)\n {2}- 커맨드: 이용자 — 연장을 요청한다/);
   assert.match(JSON.stringify(keeperInput(keepers)), /holds count; add"/);
   assert.match(JSON.stringify(keeperInput(keepers, keepers)), /count: Integer; add\(.*한 번만 늘린다/);
   const made = { ...keptModel(task, reply('BIZ-02 Counter.add'), 'library', groups, [], keepers) }, entries = [made, { ...there[0], reactions: [], actor_steps: [], elsewhere: {}, models: there[0].models.map((model) => ({ ...model, groups: [], operations: model.operations.map((item) => ({ ...item, rules: [], judged: [], steps: [], events: [] })) })) }];
