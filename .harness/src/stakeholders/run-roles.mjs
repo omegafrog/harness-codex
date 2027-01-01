@@ -1,4 +1,5 @@
 // Runs the roles of a round, or the intent checker, through the role-runner port and records their messages the way the helper hook does.
+import { createHash } from 'node:crypto';
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadRoleRunner } from '../providers/role-runner.mjs';
@@ -20,7 +21,7 @@ const ROLES_AT_ONCE = 8; // each call is a process of its own
 const FINAL = 'Your final message is exactly one JSON object as the guide defines it, no fence and no prose.';
 // Where the caller can put the two together, only what is wrong is written again.
 const PART = 'Return one JSON object with only what changes against your earlier message: `changed` (of a model in it its `name` and, in `fields`, `values` and `operations`, those that change, each of them whole; `drop`: names of those that go; any other key as it is to be; a new model whole), `removed` (names of models that go), and `reactions`, `actor_steps`, `no_model`, `kept_by_others` or `answers` as the whole list when one changes. What you leave out stays as you gave it; a model you gave without a name is gone.';
-const sentBackText = (sentBack) => (sentBack ? [`<sent_back>\nYour earlier message was sent back. Fix every problem. ${sentBack.part ? (typeof sentBack.part === 'string' ? sentBack.part : PART) : 'Return the whole object again.'}\nProblems:\n${sentBack.problems.map((item) => `- ${item}`).join('\n')}\nYour earlier message:\n${sentBack.text ?? '(none)'}\n</sent_back>`] : []);
+const sentBackText = (sentBack) => (sentBack ? [`<sent_back>\nYour earlier message was sent back. Fix every problem. ${sentBack.part ? (typeof sentBack.part === 'string' ? sentBack.part : PART) : 'Return the whole object again.'}\nProblems:\n${sentBack.problems.map((item) => `- ${item}`).join('\n')}${sentBack.known ? '' : `\nYour earlier message:\n${sentBack.text ?? '(none)'}`}\n</sent_back>`] : []);
 
 // A task with a guide of its own names first, up to `job`, what other calls get as well. That part goes out as a message of its own: a provider
 // reuses whole messages it has seen, not the common beginning of two that differ.
@@ -52,13 +53,26 @@ export async function rolePrompt(inputPath, sentBack = null) {
   ].join('\n\n');
 }
 
-// `jobs`: [{ name, input, sent_back }]. Returns null when the provider has no runner, else one result per job.
+const digest = (value) => createHash('sha256').update(JSON.stringify(value) ?? '').digest('hex').slice(0, 16);
+const given = (input) => Object.fromEntries(Object.entries(input).filter(([key]) => !['guide', 'sections', 'job', 'task'].includes(key)).map(([key, value]) => [key, digest(value)]));
+const follows = (name, base) => name === base || (name.startsWith(`${base}-`) && /^\d+$/.test(name.slice(base.length + 1)));
+// What a role still has to be told in a conversation where it knows the rest.
+export async function nextMessage(input, earlier, sentBack) {
+  const now = given(input), sections = (input.sections ?? []).filter((name) => !earlier.sections.includes(name)), changed = Object.fromEntries(Object.entries(input).filter(([key]) => now[key] && now[key] !== earlier.given[key])), gone = Object.keys(earlier.given).filter((key) => !(key in now));
+  const guide = sections.length && ownGuide(input) ? ownSections(await readFile(new URL(`../../../${input.guide}`, import.meta.url), 'utf8'), sections).split(/^(?=## )/m).slice(1).join('').trim() : null;
+  return [...(guide ? [`<guide>\n${guide}\n</guide>`] : []),
+    ...(earlier.name === input.job && !Object.keys(changed).length ? [] : [`The work goes on with the task \`${(input.sections ?? []).at(-1) ?? input.task ?? input.job}\`. This is new, or replaces what you had under the same name; everything else you were given still holds.${gone.length ? ` No longer given: ${gone.join(', ')}.` : ''}\n<input>\n${JSON.stringify({ job: input.job, ...changed })}\n</input>`]),
+    ...sentBackText(sentBack && { ...sentBack, text: null, known: true }), FINAL].join('\n\n');
+}
+
+// `jobs`: [{ name, input, sent_back, follows }]; `follows`: the name of the work whose role goes on here, when it can. Returns null when the provider has no runner, else one result per job.
 export async function runRoles({ jobs, binding, directory, load = loadRoleRunner, seconds = ROLE_SECONDS }) {
   const runner = binding?.provider && binding.model ? await load(binding.provider) : null;
   if (!runner) return null;
   const cwd = join(directory, 'roles');
   await mkdir(cwd, { recursive: true });
-  const record = join(directory, 'subagents.jsonl');
+  const record = join(directory, 'subagents.jsonl'), sessions = join(directory, 'role-sessions.jsonl');
+  const begun = runner.continues ? (await readFile(sessions, 'utf8').catch(() => '')).split('\n').flatMap((item) => { try { return [JSON.parse(item)]; } catch { return []; } }).filter((item) => item.provider === binding.provider && item.model === binding.model) : [];
   const line = (value) => appendFile(record, `${JSON.stringify({ ...value, agent_type: 'stakeholder_persona', runner: true, recorded_at: new Date().toISOString() })}\n`);
   const results = [], waiting = jobs.map((job, index) => [job, index]);
   const one = async (job, index) => {
@@ -66,7 +80,12 @@ export async function runRoles({ jobs, binding, directory, load = loadRoleRunner
     await line({ event: 'SubagentStart', agent_id: local });
     const input = JSON.parse(await readFile(job.input, 'utf8')), { shared, prompt } = await roleMessages(job.input, job.sent_back);
     const opens = (input.read?.length > 0 && !prompt.includes('\n<document path=')) || (!input.guide && SEARCHING.includes(input.persona_id));
-    const result = await runner.runRole({ prompt, shared, opens, model: binding.model, effort: binding.reasoning_effort, cwd, timeoutMs: seconds * 1000 });
+    const call = { model: binding.model, effort: binding.reasoning_effort, cwd, timeoutMs: seconds * 1000 };
+    const earlier = opens ? null : job.sent_back ? begun.findLast((item) => item.name === job.name) : job.follows ? begun.findLast((item) => follows(item.name, job.follows)) : null;
+    const went = earlier ? await runner.runRole({ ...call, prompt: await nextMessage({ job: job.name, ...input }, earlier, job.sent_back), resume: earlier.session }) : null;
+    // A conversation that is gone is no reason to fail: the role then gets everything once more.
+    const result = went && (went.agent_id || went.text !== null) ? went : await runner.runRole({ ...call, prompt, shared, opens });
+    if (runner.continues && result.session?.id && result.text !== null && !opens) await appendFile(sessions, `${JSON.stringify({ name: job.name, provider: binding.provider, model: binding.model, session: result.session, sections: [...new Set([...(went === result ? earlier.sections : []), ...(input.sections ?? [])])], given: given(input) })}\n`);
     await line({ event: 'SubagentStop', agent_id: local, ...(result.agent_id ? { thread_id: result.agent_id } : {}), ...(result.usage ? { usage: result.usage } : {}), ...(result.error ? { error: result.error } : { result: result.text }) });
     return { ...job, agent_id: local, text: result.text, error: result.error, usage: result.usage };
   };

@@ -22,13 +22,19 @@ Go through every model of `classes` that is an aggregate now, then through `touc
 ```
 
 - Every aggregate of now stands once: as `name`, in `holds` of the one it joins, or in `others`. `holds`: models that become part of this one. `takes`: only for a new one, the fields and operations it takes out of others. Services and values that stay as they are, are not listed.
-- `together`: rules this aggregate itself keeps (`keeps`), with what would be seen broken. An aggregate that joins others has an entry with rules of both.
+- `together`: rules this aggregate itself keeps (`keeps`), with what would be seen broken. Each aggregate that joins has an entry where a rule of it stands with a rule of the rest.
 - `others`: `becomes` is `service`, `value` or `entity` (with `of`). Before you make one a service, look who needs later what it holds: that has to have a home.
 - `between`: each command that still changes several aggregates, and what follows by an event where it matters. `same` only when a rule in `rules` asks for both at once; then say in `meanwhile` why they are still two. `later`: what is seen meanwhile and what happens when the second fails, as the rules say; invent none.
 
 ## `change`
 
-`decision` is there. Put right what `findings` name, a `wish` of the user first, and leave the rest. Return only what changes; an entry you give replaces the one of that name (of `between`: with those two ends), `removed` are names, or `"A.x → B.y"`, of entries that go:
+`decision` is there. Put right what `findings` name, a `wish` of the user first, and leave the rest. Take the smallest remedy that keeps the rule, in this order, and never a larger one because it is surer:
+
+1. The two stay apart, and the one that acts looks at the newest state of the other when it acts, or takes back what came too late: an entry in `between`, `later`. This is enough for a stop, an end, a limit or a notice that others learn of a moment later: what was already under way may finish, unless a rule says that even this must not happen.
+2. Only the field and the operation the rule needs move to the other (`takes`), or one of two joined ones goes out again.
+3. The two join, when a rule is broken for good in between and nothing puts it right. Only these two: whoever else was with them stays apart.
+
+Return only what changes; an entry you give replaces the one of that name (of `between`: with those two ends), `removed` are names, or `"A.x → B.y"`, of entries that go:
 
 ```json
 {"job": "", "changed": {"aggregates": [], "others": [], "between": []}, "removed": [], "answers": [{"finding": "F1", "how": ""}]}
@@ -43,7 +49,7 @@ You did not make `decision`. Look for a rule it lets be broken or a boundary no 
 - `later` where a rule wants it at once; `same` or a join where no rule does, so that people who do different things wait for each other.
 - Something became a service or a value, and a later command needs what it held: nobody remembers it.
 
-What the models do inside one aggregate was looked at before, and names and style are no finding. Without a rule in `rules` there is no finding. All of them now: there is no second search.
+What the models do inside one aggregate was looked at before, and names and style are no finding. Without a rule in `rules` there is no finding. Before you write one down, ask whether the case does harm a rule forbids, or only that somebody learns of it a moment later; the second is no finding. `needs` says what has to hold, not which aggregates to join. All of them now: there is no second search.
 
 ```json
 {"job": "", "findings": [{"rules": ["INV-04.2"], "at": "Loan, Extension", "case": "", "needs": ""}]}

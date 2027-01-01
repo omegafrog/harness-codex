@@ -49,6 +49,15 @@ function homes(decision) {
 const takenBy = (decision, member) => list(decision.aggregates).find((item) => list(item.takes).includes(member))?.name;
 const homeOf = (decision, facts) => { const home = homes(decision); return (member) => takenBy(decision, member) ?? (home.has(modelOf(member)) ? home.get(modelOf(member)) : null); };
 
+// What can only be meant one way is put right here: to send it back costs a call and changes nothing of the boundaries.
+export function tidied(facts, decision) {
+  if (!Array.isArray(decision?.aggregates)) return decision;
+  const where = homeOf(decision, facts), at = (member) => { if (facts.members.has(member)) return member; const [name, part] = String(member ?? '').split('.'), found = list(decision.aggregates.find((item) => item?.name === name)?.holds).map((held) => `${held}.${part}`).filter((one) => facts.members.has(one)); return found.length === 1 ? found[0] : member; };
+  const kept = (ref, name) => { const keepers = [...facts.keeps].filter(([, refs]) => refs.includes(ref)).map(([member]) => member); return !keepers.length || keepers.some((member) => where(member) === name); };
+  const between = list(decision.between).map((item) => ({ ...item, from: at(item?.from), to: at(item?.to) })).filter((item) => !where(item.from) || where(item.from) !== where(item.to));
+  return { ...decision, between, aggregates: decision.aggregates.map((item) => ({ ...item, together: list(item?.together).map((part) => { const own = list(part?.rules).filter((ref) => kept(ref, item.name)); return own.length ? { ...part, rules: own } : part; }) })) };
+}
+
 export function aggregateProblems(facts, decision) {
   const problems = [], say = (text) => problems.push(text), aggregates = list(decision?.aggregates), others = list(decision?.others), between = list(decision?.between);
   if (!aggregates.length) return ['`aggregates` is empty'];
@@ -64,7 +73,10 @@ export function aggregateProblems(facts, decision) {
       for (const ref of list(part?.rules)) { const keepers = [...facts.keeps].filter(([, refs]) => refs.includes(ref)).map(([member]) => member); if (!keepers.length) say(`${at}: there is no rule ${ref}`); else if (!keepers.some((member) => where(member) === item.name)) say(`${at}: ${ref} is kept by ${keepers.join(', ')}, which is not in it`); }
       if (!list(part?.rules).length || !filled(part?.why)) say(`${at}: each of \`together\` needs \`rules\` and \`why\``);
     }
-    if (list(item?.holds).length && !together.some((part) => unique([...facts.keeps].filter(([, refs]) => refs.some((ref) => list(part.rules).includes(ref))).map(([member]) => modelOf(member)).filter((name) => name === item.name || item.holds.includes(name))).length > 1)) say(`${at} joins ${item.holds.join(', ')}, but no entry of \`together\` has rules of two of them: what breaks when they are saved apart`);
+    // Each one that joins needs a rule that ties it to the rest, not one rule for all of them.
+    const joins = list(item?.holds).filter((name) => facts.aggregates.includes(name)), tied = new Set([item?.name]), ties = together.map((part) => unique([...facts.keeps].filter(([, refs]) => refs.some((ref) => list(part?.rules).includes(ref))).map(([member]) => modelOf(member)).filter((name) => name === item.name || joins.includes(name))));
+    for (let round = 0; round < ties.length; round += 1) for (const tie of ties) if (tie.some((name) => tied.has(name))) for (const name of tie) tied.add(name);
+    for (const name of joins.filter((one) => facts.aggregates.includes(item.name) && !tied.has(one))) say(`${at} joins ${name}, but no entry of \`together\` has a rule of it with one of the rest: what breaks when they are saved apart? If nothing does, leave it apart`);
     if (!filled(item?.at_once)) say(`${at}: \`at_once\` is missing: who may change one of it at the same moment, and what happens then`);
     if (!known.has(item?.name) && !filled(item?.korean)) say(`${at}: \`korean\` is missing`);
   }

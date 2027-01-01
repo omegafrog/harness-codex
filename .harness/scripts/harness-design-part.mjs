@@ -7,7 +7,7 @@ import { MODEL_METHOD, acceptDesignPart, aggregateQuestion, designPartStep, mode
 import { recordSectionCheck } from '../../.harness/src/workflow/section-check-record.mjs';
 import { MODEL_STEPS, againstProblems, classText, completedReply, contextModels, designWithModels, groupInput, groupProblems, handedTypes, keeperInput, keepersOf, keptModel, askedKeepers, reliedOn, linesDigest, list, mergedReply, modelDocument, modelInput, modelProblems, modelTask, missingTypes, modelsNamed, near, numberedGroups, settled, settledGroups, wordsFor } from '../../.harness/src/workflow/design-model.mjs';
 import { MODEL_LOOKS, openFindings, reviewInput, reviewProblems } from '../../.harness/src/workflow/model-review.mjs';
-import { AGGREGATE_GUIDE, AGGREGATE_LOOKS, AGGREGATE_PART, aggregateDocument, aggregateInput, aggregateProblems, changedActivities, contextFacts, mergedDecision, modelChanges, readingProblems, stillOpen } from '../../.harness/src/workflow/aggregate-design.mjs';
+import { AGGREGATE_GUIDE, AGGREGATE_LOOKS, AGGREGATE_PART, aggregateDocument, aggregateInput, aggregateProblems, changedActivities, contextFacts, mergedDecision, modelChanges, readingProblems, stillOpen, tidied } from '../../.harness/src/workflow/aggregate-design.mjs';
 import { findExecutionInput } from '../../.harness/src/workflow/execution-input.mjs';
 import { runRoles } from '../../.harness/src/stakeholders/run-roles.mjs';
 import { loadRoleRunner } from '../../.harness/src/providers/role-runner.mjs';
@@ -166,7 +166,7 @@ async function models({ root, planSetId, home, storm, document, execution }) {
         if (findings.length) Object.assign(input, { present_model: { ...input.present_model, models: modelsNamed(list(base.models), findings.map((item) => item.at)) }, classes: list(base.models).map(classText).join('\n\n'), findings, flows: reviewInput(wanted, [], base, { context, before: { findings } }).flows });
         const whole = (reply) => { const merged = mergedReply(change ? base : null, reply); return Array.isArray(merged?.models) ? settled(merged, groups, around) : merged; };
         const turn = draft ? `-${draft.looks + 1}` : '';
-        const done = await asks(`model-${biz}${turn}`, { guide: MODEL_METHOD, sections: change ? ['models', 'change'] : ['models'], words: wordsFor(wanted, glossary), ...input, ...(wish && !draft ? { wish } : {}) }, (reply) => (wish && !draft && reply?.against ? againstProblems(wanted, reply) : modelProblems(wanted, whole(reply), around, groups, { wish: wish ?? draft?.wish, base, handed, keepers })), (earlier, later) => completedReply(change ? base : null, earlier, later));
+        const done = await asks(`model-${biz}${turn}`, { guide: MODEL_METHOD, sections: change ? ['models', 'change'] : ['models'], follows: draft ? `model-${biz}` : null, words: wordsFor(wanted, glossary), ...input, ...(wish && !draft ? { wish } : {}) }, (reply) => (wish && !draft && reply?.against ? againstProblems(wanted, reply) : modelProblems(wanted, whole(reply), around, groups, { wish: wish ?? draft?.wish, base, handed, keepers })), (earlier, later) => completedReply(change ? base : null, earlier, later));
         if (!done.answer) return failed(done);
         if (list(done.answer.against).length && wish && !draft) return { against_the_rules: done.answer.against, next: 'no model was changed: return blocked / DEPENDENCY_INCOMPLETE with owner_stage requirements and in dependency_gap the words of the user as they are and these rules' };
         const reply = whole(done.answer), asked = [...(wish ? [{ id: 'F1', wish: true, rules: [], at: '', case: wish, needs: wish }] : []), ...(wish ? list(entry?.open).map(({ rules, at, case: situation, needs, still }, index) => ({ id: `F${index + 2}`, rules, at, case: still ?? situation, needs })) : [])];
@@ -177,7 +177,7 @@ async function models({ root, planSetId, home, storm, document, execution }) {
       const made = keptModel(wanted, draft.reply, context, groups, handed, keepers);
       if (!draft.looked) {
         const before = draft.looks ? draft : null, models = contextModels([...(await kept()).filter((item) => item.biz !== biz && item.context === context), made]).filter((model) => made.models.some((item) => item.name === model.name));
-        const done = await asks(`review-${biz}${before ? `-${draft.looks + 1}` : ''}`, reviewInput(wanted, models, draft.reply, { context, before, others: around, handed: before ? near(handed.map((item) => ({ ...item, activity: elsewhere.find((entry) => entry.biz === item.biz).name })), draft.reply, draft.wish) : handed, keepers, relied, changed: list(draft.reply.models).filter((model) => draft.changed.includes(model.name)) }), (answer) => reviewProblems(wanted, models, answer, before, draft.reply, keepers));
+        const done = await asks(`review-${biz}${before ? `-${draft.looks + 1}` : ''}`, { follows: before ? `review-${biz}` : null, ...reviewInput(wanted, models, draft.reply, { context, before, others: around, handed: before ? near(handed.map((item) => ({ ...item, activity: elsewhere.find((entry) => entry.biz === item.biz).name })), draft.reply, draft.wish) : handed, keepers, relied, changed: list(draft.reply.models).filter((model) => draft.changed.includes(model.name)) }) }, (answer) => reviewProblems(wanted, models, answer, before, draft.reply, keepers));
         if (!done.answer) return failed(done);
         const open = openFindings(done.answer, before, around), looks = draft.looks + 1, end = !open.length || looks >= MODEL_LOOKS, noticed = [...list(draft.noticed), ...list(before && done.answer.noticed)];
         await save((now) => ({ drafts: { ...now.drafts, [biz]: end ? undefined : { ...draft, looked: true, looks, noticed, findings: open, last: Math.max(draft.last, ...open.map((item) => Number(item.id.slice(1)))) } },
@@ -204,15 +204,15 @@ async function models({ root, planSetId, home, storm, document, execution }) {
       if (Date.now() - started > STEP_SECONDS * 1000) return { under_way: context, next: 'run the same command again: it goes on from here' };
       const again = now?.draft ? now : now?.decision ? { ...now, draft: true, looked: true, looks: 1, findings: [{ id: 'F1', wish, rules: [], at: '', case: wish, needs: wish }, ...now.open.map((one, at) => ({ ...one, id: `F${at + 2}` }))], wish } : null;
       if (!again || again.looked) {
-        const turn = again ? again.looks + 1 : 1, whole = (reply) => mergedDecision(again?.decision ?? null, reply);
-        const done = await asks(`aggregates-${context}${again ? `-${turn}` : ''}`, { guide: AGGREGATE_GUIDE, sections: again ? ['make', 'change'] : ['make'], ...aggregateInput(context, entries, facts, again ? { decision: again.decision, findings: again.findings } : {}), ...(wish && !again ? { wish } : {}) }, (reply) => aggregateProblems(facts, whole(reply)), (earlier, later) => (Array.isArray(later?.aggregates) ? later : mergedDecision(whole(earlier), { ...later, changed: later?.changed ?? {} })), AGGREGATE_PART);
+        const turn = again ? again.looks + 1 : 1, whole = (reply) => tidied(facts, mergedDecision(again?.decision ?? null, reply));
+        const done = await asks(`aggregates-${context}${again ? `-${turn}` : ''}`, { guide: AGGREGATE_GUIDE, sections: again ? ['make', 'change'] : ['make'], follows: again ? `aggregates-${context}` : null, ...aggregateInput(context, entries, facts, again ? { decision: again.decision, findings: again.findings } : {}), ...(wish && !again ? { wish } : {}) }, (reply) => aggregateProblems(facts, whole(reply)), (earlier, later) => (Array.isArray(later?.aggregates) ? later : mergedDecision(whole(earlier), { ...later, changed: later?.changed ?? {} })), AGGREGATE_PART);
         if (!done.answer) return failed(done);
         const { answers = [], ...decision } = whole(done.answer);
         await save({ digest: facts.digest, execution, wish: again?.wish ?? wish ?? null, decision: { aggregates: decision.aggregates, others: list(decision.others), between: list(decision.between) }, answers, draft: true, looked: false, looks: again?.looks ?? 0, findings: again?.findings ?? [], last: Math.max(again?.last ?? 0, ...(again?.findings ?? []).map((one) => Number(one.id.slice(1)))), open: [] });
         continue;
       }
       const before = now.looks ? now.findings : null;
-      const done = await asks(`aggregates-review-${context}${before ? `-${now.looks + 1}` : ''}`, { guide: AGGREGATE_GUIDE, sections: ['review'], ...aggregateInput(context, entries, facts, { decision: now.decision, findings: before ?? [], answers: before ? now.answers : [] }) }, (answer) => readingProblems(facts, answer, before));
+      const done = await asks(`aggregates-review-${context}${before ? `-${now.looks + 1}` : ''}`, { guide: AGGREGATE_GUIDE, sections: ['review'], follows: before ? `aggregates-review-${context}` : null, ...aggregateInput(context, entries, facts, { decision: now.decision, findings: before ?? [], answers: before ? now.answers : [] }) }, (answer) => readingProblems(facts, answer, before));
       if (!done.answer) return failed(done);
       const open = stillOpen(done.answer, before, now.last), looks = now.looks + 1, end = !open.length || looks >= AGGREGATE_LOOKS;
       await save(end ? { digest: facts.digest, execution, wish: now.wish, decision: now.decision, open, looks, changes: changedActivities(entries, facts, now.decision), applied: [], seen: { entries: entries.map(({ reply: _, ...entry }) => entry) } } : { ...now, looked: true, looks, findings: open });
@@ -235,14 +235,14 @@ async function models({ root, planSetId, home, storm, document, execution }) {
 }
 
 // Asks one fresh reader, through the runner of the provider, or started by the worker where there is none. Gives { answer }, or what the worker has to do.
-const asker = ({ root, execution, home }) => async (name, { guide, sections, ...input }, check, complete = null, part = true) => {
+const asker = ({ root, execution, home }) => async (name, { guide, sections, follows = null, ...input }, check, complete = null, part = true) => {
   const directory = join(root, '.io/runtime/executions', execution), file = join(home, `${name}.json`);
   await mkdir(home, { recursive: true });
   await writeFile(file, `${JSON.stringify({ guide, sections, ...input, job: name }, null, 1)}\n`);
   const judge = (text, earlier = null) => { let answer = null; try { answer = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)); } catch { return { problems: ['the message is no JSON object'] }; } if (earlier) answer = complete(earlier, answer); const problems = check(answer); return problems.length ? { problems, read: answer } : { answer }; };
   const binding = await findExecutionInput(root, execution).then(async (found) => JSON.parse(await readFile(join(root, found.path), 'utf8')).context.workspace.persona_binding ?? null).catch(() => null);
   if (binding && await loadRoleRunner(binding.provider)) {
-    let job = { name, input: file }, problems = [], earlier = null;
+    let job = { name, input: file, ...(follows ? { follows } : {}) }, problems = [], earlier = null;
     // Put right in part, a third message costs little against making the whole again.
     for (let attempt = 1; attempt <= (complete ? 3 : 2); attempt += 1) {
       const [done] = await runRoles({ jobs: [job], binding, directory, seconds: REVIEW_SECONDS }), judged = done.error ? { problems: [done.error] } : judge(done.text, earlier);

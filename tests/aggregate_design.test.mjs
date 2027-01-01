@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { aggregateDocument, aggregateInput, aggregateProblems, changedActivities, contextFacts, mergedDecision, modelChanges, readingProblems, stillOpen } from '../.harness/src/workflow/aggregate-design.mjs';
+import { aggregateDocument, aggregateInput, aggregateProblems, changedActivities, contextFacts, mergedDecision, modelChanges, readingProblems, stillOpen, tidied } from '../.harness/src/workflow/aggregate-design.mjs';
 
 const rule = (ref, line) => ({ ref, rule: ref.split('.')[0], title: '대출', line });
 const operation = (name, rules, steps, events = []) => ({ name, params: [{ name: 'at', type: 'Instant' }], returns: 'void', does: name, rules, judged: [], steps: steps.map((command) => ({ actor: '이용자', command })), events });
@@ -27,7 +27,7 @@ test('every aggregate has a place and a rule that joins it, and no command chang
   assert.equal(found({}), '');
   assert.match(found({ others: [] }), /DueCheck is placed 0 times/);
   assert.match(found({ aggregates: [{ ...GOOD.aggregates[0], together: [] }, GOOD.aggregates[1]] }), /Without any it is no aggregate/);
-  assert.match(found({ aggregates: [{ ...GOOD.aggregates[0], together: [{ rules: ['INV-01.1'], why: '이유' }] }, GOOD.aggregates[1]] }), /no entry of `together` has rules of two/);
+  assert.match(found({ aggregates: [{ ...GOOD.aggregates[0], together: [{ rules: ['INV-01.1'], why: '이유' }] }, GOOD.aggregates[1]] }), /Loan joins Extension, but no entry of `together` has a rule of it/);
   assert.match(found({ aggregates: [{ ...GOOD.aggregates[0], together: [{ rules: ['INV-02.1', 'INV-01.3'], why: '이유' }] }, GOOD.aggregates[1]] }), /INV-02\.1 is kept by Notice\.send, which is not in it/);
   assert.match(found({ between: [] }), /"이용자: 반납한다" changes Loan, Notice/);
   assert.match(found({ between: [{ ...GOOD.between[0], when: 'same' }] }), /only when a rule asks for it/);
@@ -58,4 +58,12 @@ test('the models of an activity are told only what changes for them, and the use
   const text = aggregateDocument([{ context: 'library', entries: ENTRIES, facts, decision: GOOD, open: [] }]);
   assert.match(text, /어그리거트 4개 → 2개[\s\S]*\*\*합침\*\*: 연장 기록 \(Extension\) → 대출 \(Loan\)[\s\S]*\*\*어그리거트 아님\*\*: 기한 확인 \(DueCheck\) → 상태 없는 서비스/);
   assert.match(text, /INV-01\.3 대출: 연장 횟수 보존[\s\S]*- 이용자: 연장한다 → 연장됨[\s\S]*`Loan\.close` → `Notice\.send`: \*\*나중에 이어서\*\*/);
+});
+
+test('what can be meant one way only is put right without asking again', () => {
+  const loan = { ...GOOD.aggregates[0], together: [{ rules: ['INV-01.1', 'INV-01.3', 'INV-02.1'], why: '이유' }] };
+  const done = tidied(facts, { ...GOOD, aggregates: [loan, GOOD.aggregates[1]], between: [...GOOD.between, { from: 'Loan.add', to: 'Notice.send', when: 'later', meanwhile: '잠시 뒤' }, { from: 'Loan.extend', to: 'Extension.add', when: 'same', meanwhile: '한 번에' }] });
+  assert.deepEqual(done.aggregates[0].together[0].rules, ['INV-01.1', 'INV-01.3'], 'a rule another one keeps goes');
+  assert.deepEqual(done.between.map((item) => item.from), ['Loan.close', 'Extension.add'], 'the name inside is found, a link within one aggregate goes');
+  assert.match(tidied(facts, { ...GOOD, aggregates: [{ ...loan, together: [{ rules: ['INV-02.1'], why: '이유' }] }] }).aggregates[0].together[0].rules.join(), /INV-02\.1/, 'an entry that would be empty stays for the check');
 });

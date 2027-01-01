@@ -9,7 +9,7 @@ import { roleEnvironment, runRole } from '../.harness/src/providers/codex-role-r
 import { loadRoleRunner } from '../.harness/src/providers/role-runner.mjs';
 import { AGGREGATE_GUIDE } from '../.harness/src/workflow/aggregate-design.mjs';
 import { MODEL_METHOD } from '../.harness/src/workflow/design-parts.mjs';
-import { roleMessages } from '../.harness/src/stakeholders/run-roles.mjs';
+import { roleMessages, runRoles } from '../.harness/src/stakeholders/run-roles.mjs';
 import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 
 const run = promisify(execFile);
@@ -150,4 +150,26 @@ test('what other calls get too goes out as a message of its own, and in the prom
   assert.deepEqual(await sent('같이 "읽는" 것'), { text: '내 것', apart: [`developer_instructions=${JSON.stringify('같이 "읽는" 것')}`] });
   const long = await sent('가'.repeat(40_000));
   assert.deepEqual([long.apart.length, long.text.endsWith('가\n\n내 것')], [0, true]);
+});
+
+test('a role that corrects or looks again goes on in its conversation and is told only what is new', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'role-goes-on-')), calls = [], file = (name) => join(root, `${name}.json`);
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let gone = false;
+  const load = async () => ({ continues: true, runRole: async (call) => { calls.push(call); return gone && call.resume ? { agent_id: null, text: null, error: 'no such conversation' } : { agent_id: 't1', text: '{}', usage: { total_input: 1 }, session: { id: 't1', usage: {} }, error: null }; } });
+  const go = async (job) => { calls.length = 0; await runRoles({ jobs: [{ input: file(job.name), ...job }], binding: { provider: 'codex', model: 'm' }, directory: root, load }); return calls.map((call) => ({ id: call.resume?.id, text: `${call.shared ?? ''}${call.prompt}` })); };
+  const input = (name, more) => writeFile(file(name), JSON.stringify({ guide: AGGREGATE_GUIDE, sections: ['make'], classes: '큰 모델', ...more, job: name }));
+  await input('made-BIZ-01', {}); await input('made-BIZ-01-2', { sections: ['make', 'change'], findings: ['새 지적'] }); await input('made-BIZ-012', {});
+  assert.match((await go({ name: 'made-BIZ-01' }))[0].text, /큰 모델/);
+  const [back] = await go({ name: 'made-BIZ-01', sent_back: { problems: ['빠짐'], text: '긴 답', part: true } });
+  assert.equal(back.id, 't1');
+  assert.match(back.text, /- 빠짐/);
+  assert.doesNotMatch(back.text, /큰 모델|긴 답/);
+  const [next] = await go({ name: 'made-BIZ-01-2', follows: 'made-BIZ-01' });
+  assert.match(next.text, /## `change`[\s\S]*새 지적/);
+  assert.doesNotMatch(next.text, /큰 모델|## `make`/);
+  assert.equal((await go({ name: 'made-BIZ-012', follows: 'made-BIZ-0' }))[0].id, undefined, 'another work is no earlier one');
+  gone = true;
+  const both = await go({ name: 'made-BIZ-01-2', follows: 'made-BIZ-01' });
+  assert.deepEqual([both.length, both[1].id, /큰 모델/.test(both[1].text)], [2, undefined, true], 'a lost conversation begins anew with everything');
 });
