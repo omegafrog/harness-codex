@@ -18,7 +18,8 @@ export function reviewInput(task, models, reply, { context, before = null, other
     classes: models.map(classText).join('\n\n'),
     placed: Object.fromEntries(list(reply.models).flatMap((model) => list(model.operations).map((operation) => [`${model.name}.${operation.name}`, [...list(operation.rules), ...list(operation.judged).flatMap((item) => list(item.rules))]])).filter(([, rules]) => rules.length)),
     ...(list(reply.no_model).length ? { no_model: reply.no_model } : {}),
-    ...(handed.length ? { types_of_other_contexts: receivedTypes(list(reply.models), handed).concat(handed).filter((item, at, all) => all.findIndex((other) => other.name === item.name && other.biz === item.biz) === at).map((item) => `${item.biz} ${item.name} ${item.korean}: ${[...item.fields, ...list(item.values)].join(', ')}`) } : {}),
+    // In full what the model takes; of the rest the name is enough to see that it is there.
+    ...(handed.length ? { types_of_other_contexts: ((taken) => [...taken.map((item) => `${item.biz} ${item.name} ${item.korean}: ${[...item.fields, ...list(item.values)].join(', ')}`), ...handed.filter((item) => !taken.some((other) => other.name === item.name)).map((item) => `${item.biz} ${item.name} ${item.korean}`)])(receivedTypes(list(reply.models), handed)) } : {}),
     runs_after_an_event: list(reply.reactions).map((item) => `${list(task.policies).find((policy) => policy.id === item.policy)?.policy ?? item.policy} → ${item.calls}`),
     ...(before ? { findings: before.findings.map(({ still, ...item }) => (still ? { ...item, left_last_time: still } : item)), answers: list(reply.answers) } : {}),
   };

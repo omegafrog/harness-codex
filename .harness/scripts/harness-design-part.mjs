@@ -137,7 +137,7 @@ async function models({ root, planSetId, home, storm, document, execution }) {
         const named = handed.map((item) => ({ ...item, activity: elsewhere.find((entry) => entry.biz === item.biz).name }));
         const input = modelInput(wanted, { context, groups, others: close(around), handed: close(named), present: base, left: draft ? [] : list(entry?.open), open: points.filter((point) => point.startsWith(`${biz} `)) });
         // Who puts right what a reader found gets the models and flows it speaks of.
-        if (findings.length) Object.assign(input, { present_model: { ...base, models: modelsNamed(list(base.models), findings.map((item) => item.at)) }, classes: list(base.models).map(classText).join('\n\n'), findings, flows: reviewInput(wanted, [], base, { context, before: { findings } }).flows });
+        if (findings.length) Object.assign(input, { present_model: { ...input.present_model, models: modelsNamed(list(base.models), findings.map((item) => item.at)) }, classes: list(base.models).map(classText).join('\n\n'), findings, flows: reviewInput(wanted, [], base, { context, before: { findings } }).flows });
         const whole = (reply) => { const merged = mergedReply(change ? base : null, reply); return Array.isArray(merged?.models) ? settled(merged, groups, around) : merged; };
         const turn = draft ? `-${draft.looks + 1}` : '';
         const done = await asks(`model-${biz}${turn}`, { guide: MODEL_METHOD, sections: change ? ['models', 'change'] : ['models'], words: wordsFor(wanted, glossary), ...input, ...(wish && !draft ? { wish } : {}) }, (reply) => (wish && !draft && reply?.against ? againstProblems(wanted, reply) : modelProblems(wanted, whole(reply), around, groups, { wish: wish ?? draft?.wish, base, handed })));

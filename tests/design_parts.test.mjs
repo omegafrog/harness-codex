@@ -154,7 +154,7 @@ test('what another activity made comes in as a typed object, and the reader says
   const task = modelTask(STORM, parts(), 'BIZ-01'), flow = task.others[0].split(' (')[0], made = { ...PERIOD, part_of: undefined, from: flow }, taken = (value) => modelProblems(task, { models: LOANS({ ...LOAN, operations: [EXTEND] }).map((model) => (model.name === PERIOD.name ? value : model)), reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }).join('\n');
   assert.match(flow, /^BIZ-02: /);
   assert.equal(taken(made), '');
-  assert.match(taken({ ...made, from: 'BIZ-09: 없는 흐름' }), /`from` is the flow of other_flows/);
+  assert.match(taken({ ...made, from: 'BIZ-09: 없는 흐름' }), /`from` is the flow of another activity[\s\S]*one of: BIZ-02: /);
   const models = [{ ...LOAN, operations: [EXTEND] }], answer = (item, findings = []) => reviewProblems(task, models, { kept: Object.fromEntries(task.lines.map((line) => [line.ref, 'Loan.extend'])), findings, from_elsewhere: [item], unasked: [] }).join();
   const line = task.lines[0].ref;
   assert.equal(answer({ rules: [line], what: '등급', at: 'Loan.extend' }), '');
@@ -353,4 +353,19 @@ test('a type of another context is used by its name there, and a correction gets
   const named = handed.map((item) => ({ ...item, activity: '책 반납' }));
   assert.deepEqual([near(named, { models: [LOAN] }, '연장만 고쳐 줘').length, near(named, { models: [LOAN] }, '책 반납 업무의 타입을 써').length, near(named, { models }, '').length], [0, 2, 1]);
   assert.deepEqual(modelInput(task, { handed }).types_of_other_contexts, { 'BIZ-02': ['ReturnSlip 반납 확인: copy: BookCopy', 'BookCopy 책: no: String'] });
+});
+
+test('a correction gives only what changes, and a shared operation stays callable', () => {
+  const base = { models: LOANS({ ...LOAN, operations: [EXTEND, operation('close', {})] }) }, after = (model) => mergedReply(base, { changed: [{ name: 'Loan', ...model }], removed: [] }).models.find((item) => item.name === 'Loan');
+  const fixed = after({ purpose: '새 책임', operations: [{ ...EXTEND, does: '고쳤다' }], drop: ['status'] });
+  assert.deepEqual([fixed.purpose, fixed.operations.map((item) => `${item.name} ${item.does}`), fixed.fields.map((item) => item.name), fixed.together, 'drop' in fixed], ['새 책임', ['extend 고쳤다', 'close 한다'], ['period'], LOAN.together, false]);
+  assert.deepEqual(after({ drop: ['close'] }).operations.map((item) => item.name), ['extend']);
+  // Three things each from two activities are one too many; one object of an earlier step takes their place.
+  const task = modelTask(STORM, parts(), 'BIZ-01'), params = (...names) => names.map((name) => ({ name, type: 'String' })), there = { ...LOAN, biz: ['BIZ-02'], operations: [{ ...EXTEND, params: params('a', 'b', 'c') }] };
+  const said = (extra) => modelProblems(task, { models: LOANS({ ...LOAN, operations: [{ ...EXTEND, params: params('d', 'e', 'f'), ...extra }] }), reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }, [there, PERIOD, STATUS]).join();
+  assert.match(said({}), /Loan\.extend takes 6 things with what other activities gave it/);
+  assert.doesNotMatch(said({ whole: true }), /takes 6 things/);
+  const entry = (biz, operations) => ({ ...keptModel(modelTask(STORM, parts(), 'BIZ-01'), { models: LOANS({ ...LOAN, operations: [{ ...EXTEND, ...operations }] }) }, 'lending'), biz });
+  const shown = modelDocument([entry('BIZ-01', { params: params('a', 'b') }), entry('BIZ-02', { params: params('proof'), whole: true })]);
+  assert.equal(shown.match(/extend\(proof: String\)/g)?.length, 2, 'the same signature in both activities');
 });

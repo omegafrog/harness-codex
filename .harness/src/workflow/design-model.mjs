@@ -41,7 +41,7 @@ export function modelTask(storm, parts, biz) {
 }
 
 export const MODEL_STEPS = 4; // a model made by an earlier method (rules not grouped on their own, operations that take and give nothing) is made again
-const FACTS = 5, GROUPS = 3;
+const FACTS = 5, GROUPS = 3, PARAMS = 5;
 // First the rules alone: whoever sees the commands copies them, and finds one model that does everything.
 export const groupInput = (task) => ({ activity: `${task.biz} ${task.name}`, rule_lines: Object.fromEntries(task.lines.map((line) => [line.ref, `${line.title}: ${line.line}`])) });
 export const linesDigest = (task) => createHash('sha256').update(JSON.stringify(task.lines)).digest('hex');
@@ -92,10 +92,10 @@ export function near(items, present, words) {
 export const modelInput = (task, { context, groups = [], others = [], handed = [], present = null, open = [], left = [] } = {}) => ({
   activity: `${task.biz} ${task.name}`, context, groups,
   rule_lines: Object.fromEntries(task.lines.map((line) => [line.ref, `${line.title}: ${line.line}`])),
-  rules_kept_elsewhere: task.elsewhere, flows: task.flows, other_flows: list(task.others),
+  rules_kept_elsewhere: task.elsewhere, flows: task.flows, ...(present ? {} : { other_flows: list(task.others) }),
   models_of_other_activities: others.map((model) => ({ name: model.name, korean: model.korean, kind: model.kind, purpose: model.purpose, ...(model.from ? { from: model.from } : {}), fields: list(model.fields).map((item) => `${item.name}: ${item.type}`), ...(model.kind === 'enum' ? { values: list(model.values).map((item) => item.name) } : {}), operations: list(model.operations).map(signature) })),
   ...(handed.length ? { types_of_other_contexts: Object.fromEntries(unique(handed.map((item) => item.biz)).map((biz) => [biz, handed.filter((item) => item.biz === biz).map((item) => `${item.name} ${item.korean}: ${[...item.fields, ...list(item.values)].join(', ')}`)])) } : {}),
-  ...(open.length ? { left_to_the_design: open } : {}), ...(present ? { present_model: present } : {}), ...(present && left.length ? { still_open: left.map(({ rules, at, case: situation, needs, still }) => ({ rules, at, case: still ?? situation, needs })) } : {}),
+  ...(open.length ? { left_to_the_design: open } : {}), ...(present ? { present_model: JSON.parse(JSON.stringify(present, (key, value) => (value === null || (Array.isArray(value) && !value.length) ? undefined : value))) } : {}), ...(present && left.length ? { still_open: left.map(({ rules, at, case: situation, needs, still }) => ({ rules, at, case: still ?? situation, needs })) } : {}),
 });
 
 // Words of the business that this activity uses, from the word list of the project.
@@ -131,12 +131,18 @@ export function modelsNamed(models, names) {
   return models.filter((model) => wanted.has(model.name));
 }
 
+// Of a model that is there a change gives only what it changes: a field, value or operation by its name, and in `drop` those that go.
+function patched(before, model) {
+  if (!before || (model.kind && model.kind !== before.kind)) return model;
+  const { drop, ...given } = model, gone = new Set(list(drop)), members = (key) => (given[key] === undefined && !before[key] ? {} : { [key]: [...list(before[key]).filter((item) => !gone.has(item.name)).map((item) => list(given[key]).find((more) => more?.name === item.name) ?? item), ...list(given[key]).filter((item) => !list(before[key]).some((old) => old.name === item?.name))] });
+  return { ...before, ...given, ...members('fields'), ...members('values'), ...members('operations') };
+}
 // What a change returns is only what changes; the rest of the model stays.
 export function mergedReply(base, reply) {
   if (!base || Array.isArray(reply?.models)) return reply;
   const gone = new Set(list(reply?.removed)), changed = list(reply?.changed), present = list(base.models);
   // A reason given before still counts, and a model that goes is referred to by nobody.
-  const taken = (model) => { const before = present.find((item) => item.name === model?.name); return before && model.groups ? { ...model, groups: list(model.groups).map((item) => ({ ...list(before.groups).find((old) => old.id === item?.id), ...item })) } : model; };
+  const taken = (model) => { const before = present.find((item) => item.name === model?.name); model = patched(before, model); return before && model.groups ? { ...model, groups: list(model.groups).map((item) => ({ ...list(before.groups).find((old) => old.id === item?.id), ...item })) } : model; };
   const models = [...present.filter((model) => !gone.has(model.name)).map((model) => taken(changed.find((item) => item?.name === model.name) ?? model)), ...changed.filter((model) => !present.some((item) => item.name === model?.name))];
   return { ...base, models: models.map((model) => (model?.refers ? { ...model, refers: list(model.refers).filter((item) => !gone.has(item?.model)) } : model)),
     reactions: reply?.reactions ?? base.reactions, actor_steps: reply?.actor_steps ?? base.actor_steps, no_model: reply?.no_model ?? base.no_model, answers: list(reply?.answers) };
@@ -166,9 +172,11 @@ export function modelProblems(task, reply, others = [], groups = null, { wish = 
       need('together', 'which rules have to hold at the same moment, and what goes wrong when they do not');
       need('instead', 'the other grouping you looked at, and why it keeps the rules worse');
     }
-    if (model.from !== undefined && !list(task.others).some((flow) => filled(model.from) && flow.startsWith(`${oneLine(model.from)} (`))) say(`${at}: \`from\` is the flow of other_flows that makes it, as "BIZ-02: <name of the flow>"`);
+    if (model.from !== undefined && !list(task.others).some((flow) => filled(model.from) && flow.startsWith(`${oneLine(model.from)} (`))) say(`${at}: \`from\` is the flow of another activity that makes it, as "BIZ-02: <name of the flow>", one of: ${list(task.others).map((flow) => flow.split(' (')[0]).join('; ')}`);
     const source = filled(model.from) && handed.some((item) => item.biz === model.from.split(':')[0]) ? model.from.split(':')[0] : null, before = list(base?.models).find((item) => item.name === model.name);
     if (source && !filled(model.why) && JSON.stringify(before) !== JSON.stringify(model)) say(`${at}: ${source} has types of its own in types_of_other_contexts: use the one that carries this by its name, in fields and params, and declare nothing for it. Only when none does, say in \`why\` what is missing there`);
+    // Several activities may each add to what one operation takes; together it has to stay something one can call.
+    if (earlier && JSON.stringify(before) !== JSON.stringify(model)) for (const operation of list(model.operations)) { const there = list(earlier.operations).find((item) => item.name === operation?.name), all = there && !operation.whole && !there.whole ? byName('name', there.params, operation.params) : []; if (all.length > PARAMS) say(`${at}.${operation.name} takes ${all.length} things with what other activities gave it (${all.map((item) => `${item.name}: ${item.type}`).join(', ')}): let it take the one object that an earlier step made after checking several of them, and set \`whole\`: true on it; its params are then all it takes`); }
     if (model.kind === 'service') need('why', 'why no aggregate or value knows enough to keep the rule');
     if (['entity', 'value', 'enum'].includes(model.kind) && !earlier) {
       const owner = [...models, ...others].find((item) => item?.name === model.part_of);
@@ -324,7 +332,8 @@ export function contextModels(entries) {
     const before = merged.get(model.name);
     const joined = (field) => { const all = [...list(before?.[field]), ...list(model[field])]; return all.filter((item, at) => all.findIndex((other) => (other.name ?? other.model ?? JSON.stringify(other)) === (item.name ?? item.model ?? JSON.stringify(item))) === at); };
     const operations = [...list(before?.operations)];
-    for (const operation of model.operations) { const at = operations.findIndex((item) => item.name === operation.name); if (at < 0) operations.push(operation); else operations[at] = { ...operations[at], does: unique([operations[at].does, operation.does]).join(' / '), params: byName('name', operations[at].params, operation.params), rejects: byName('error', operations[at].rejects, operation.rejects), rules: [...operations[at].rules, ...operation.rules], judged: [...operations[at].judged, ...operation.judged], steps: [...operations[at].steps, ...operation.steps], events: unique([...operations[at].events, ...operation.events]) }; }
+    // `whole`: the params of this one are all it takes, also of what other activities had given it.
+    for (const operation of model.operations) { const at = operations.findIndex((item) => item.name === operation.name); if (at < 0) operations.push(operation); else operations[at] = { ...operations[at], does: unique([operations[at].does, operation.does]).join(' / '), ...(operation.whole || operations[at].whole ? { whole: true } : {}), params: operation.whole ? operation.params : operations[at].whole ? operations[at].params : byName('name', operations[at].params, operation.params), rejects: byName('error', operations[at].rejects, operation.rejects), rules: [...operations[at].rules, ...operation.rules], judged: [...operations[at].judged, ...operation.judged], steps: [...operations[at].steps, ...operation.steps], events: unique([...operations[at].events, ...operation.events]) }; }
     merged.set(model.name, { ...model, ...before, biz: unique([...(before?.biz ?? []), entry.biz]), fields: joined('fields'), values: joined('values'), states: joined('states'), refers: joined('refers'), operations });
   }
   return [...merged.values()];
@@ -350,8 +359,10 @@ const operationNotes = (model) => list(model.operations).filter((item) => item.s
 const byRule = (items) => unique(items.map((item) => item.rule)).map((rule) => { const own = items.filter((item) => item.rule === rule); return `${rule} ${own[0].title}: ${own.map((item) => item.line).join(' / ')}`; });
 // One activity as the user looks at it: what each model keeps, why it is one model, and where every rule went.
 export function modelDocument(entries) {
-  const out = ['# 도메인 모델', ''];
-  for (const entry of entries) {
+  const out = ['# 도메인 모델', ''], joined = new Map(unique(entries.map((entry) => entry.context)).map((id) => [id, contextModels(entries.filter((entry) => entry.context === id))]));
+  // An operation that several activities speak of has one signature, the same in each of them.
+  const same = (entry) => ({ ...entry, models: entry.models.map((model) => ({ ...model, operations: list(model.operations).map((operation) => ({ ...operation, params: joined.get(entry.context).find((item) => item.name === model.name).operations.find((item) => item.name === operation.name).params })) })) });
+  for (const entry of entries.map(same)) {
     out.push(`## ${entry.biz} ${entry.name}`, '', '| 모델 | 종류 | 맡은 일 |', '|---|---|---|', ...entry.models.filter((model) => !['entity', 'value', 'enum'].includes(model.kind)).map((model) => `| ${oneLine(model.korean ?? model.name)} (\`${model.name}\`) | ${MODEL_KINDS[model.kind]} | ${oneLine(model.purpose ?? '다른 업무에서 정한 모델에 동작을 더한다')} |`), '');
     const parts = entry.models.filter((model) => ['entity', 'value', 'enum'].includes(model.kind)), owned = (owner) => parts.filter((model) => model.part_of === owner), mains = entry.models.filter((model) => !parts.includes(model)), loose = parts.filter((model) => !mains.some((main) => main.name === model.part_of));
     for (const model of mains) {
