@@ -5,7 +5,9 @@ import { loadRoleRunner } from '../providers/role-runner.mjs';
 
 const GUIDE = new URL('../../internal-skills/stakeholder-persona/GUIDE.md', import.meta.url);
 // Another task of the same roles brings its own rules.
-const ROLE_GUIDES = new Set(['.harness/internal-skills/event-storming/references/roles.md', '.harness/internal-skills/tactical-design/references/model-review.md', '.harness/internal-skills/tactical-design/references/model-from-storm.md']);
+const ROLE_GUIDES = new Set(['.harness/internal-skills/event-storming/references/roles.md', '.harness/internal-skills/tactical-design/references/model-review.md', '.harness/internal-skills/tactical-design/references/model-from-storm.md', '.harness/internal-skills/tactical-design/references/aggregates.md']);
+// A guide that is not one of them would be replaced by the general one in silence: the role then answers a question nobody asked.
+const ownGuide = (input) => { if (input.guide && !ROLE_GUIDES.has(input.guide)) throw new Error(`${input.guide} is not registered as the guide of a role`); return Boolean(input.guide); };
 // A guide has one section per task (## `task`); a role gets those of its own task. The rest of a call is paid for by every role.
 const ownSections = (guide, sections) => guide.replace(/^---\n[\s\S]*?\n---\n/, '').replace(/<!--[\s\S]*?-->\n*/g, '').split(/^(?=## )/m).filter((block) => { const name = block.match(/^## `([^`]+)`/)?.[1]; return !name || sections.includes(name); }).join('').trim();
 const personaSections = (input) => (input.mode === 'intent-check' ? ['intent-check'] : ['rules', input.round === 1 ? 'round-1' : 'positions']);
@@ -25,7 +27,7 @@ const sentBackText = (sentBack) => (sentBack ? [`<sent_back>\nYour earlier messa
 export async function roleMessages(inputPath, sentBack = null) {
   const input = JSON.parse(await readFile(inputPath, 'utf8'));
   const own = Object.keys(input).indexOf('job');
-  if (!ROLE_GUIDES.has(input.guide) || input.read?.length || own < 0) return { shared: null, prompt: await rolePrompt(inputPath, sentBack) };
+  if (!ownGuide(input) || input.read?.length || own < 0) return { shared: null, prompt: await rolePrompt(inputPath, sentBack) };
   const { guide, sections, ...task } = input, entries = Object.entries(task), at = entries.findIndex(([key]) => key === 'job'), part = (items) => JSON.stringify(Object.fromEntries(items));
   return {
     shared: [`You are one reader of a team. The guide is your only rule source. Everything you need is included here and in the next message: open nothing. ${FINAL}`,
@@ -37,7 +39,7 @@ export async function roleMessages(inputPath, sentBack = null) {
 export async function rolePrompt(inputPath, sentBack = null) {
   const text = await readFile(inputPath, 'utf8');
   const input = JSON.parse(text);
-  const guide = ROLE_GUIDES.has(input.guide) ? new URL(`../../../${input.guide}`, import.meta.url) : GUIDE;
+  const guide = ownGuide(input) ? new URL(`../../../${input.guide}`, import.meta.url) : GUIDE;
   const documents = await Promise.all((Array.isArray(input.read) ? input.read : []).map(async ({ path, file, part }) => ({ path, file, part, body: await readFile(file, 'utf8').catch(() => null) })));
   const whole = documents.every((item) => item.body !== null) && documents.reduce((sum, item) => sum + item.body.length, 0) <= INLINE_CHARS;
   const { guide: own, sections, ...task } = input;

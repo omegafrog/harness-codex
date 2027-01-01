@@ -7,6 +7,8 @@ import test from 'node:test';
 import { promisify } from 'node:util';
 import { roleEnvironment, runRole } from '../.harness/src/providers/codex-role-runner.mjs';
 import { loadRoleRunner } from '../.harness/src/providers/role-runner.mjs';
+import { AGGREGATE_GUIDE } from '../.harness/src/workflow/aggregate-design.mjs';
+import { MODEL_METHOD } from '../.harness/src/workflow/design-parts.mjs';
 import { roleMessages } from '../.harness/src/stakeholders/run-roles.mjs';
 import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 
@@ -133,6 +135,13 @@ test('what other calls get too goes out as a message of its own, and in the prom
   assert.match(first.prompt, /"job":"read-LENS-TECH-BIZ-01","role":"카드"/);
   assert.equal(again.shared, first.shared);
   assert.match(again.prompt, /<sent_back>[\s\S]*- 빠짐/);
+  // Every guide a command gives to a role reaches it, with the sections asked for; another one is no silent general guide.
+  for (const [guide, section] of [[AGGREGATE_GUIDE, 'make'], [AGGREGATE_GUIDE, 'review'], [MODEL_METHOD, 'models']]) {
+    await writeFile(file, JSON.stringify({ guide, sections: [section], classes: '모델', job: 'x' }));
+    assert.match((await roleMessages(file)).shared, new RegExp(`<guide>[\\s\\S]*## \`${section}\``), guide);
+  }
+  await writeFile(file, JSON.stringify({ guide: 'unknown.md', sections: [], job: 'x' }));
+  await assert.rejects(roleMessages(file), /unknown\.md is not registered/);
   await mkdir(bin);
   await writeFile(join(bin, 'package.json'), '{"type":"module"}');
   await writeFile(join(bin, 'codex'), `#!${process.execPath}\nimport { writeFileSync } from 'node:fs';\nlet text = ''; for await (const chunk of process.stdin) text += chunk;\nwriteFileSync(${JSON.stringify(log)}, JSON.stringify({ text, apart: process.argv.filter((arg) => arg.startsWith('developer_instructions=')) }));\nfor (const event of [{ type: 'thread.started', thread_id: 't' }, { type: 'item.completed', item: { type: 'agent_message', text: 'ok' } }]) console.log(JSON.stringify(event));\n`);
