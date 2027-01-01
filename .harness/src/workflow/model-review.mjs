@@ -8,6 +8,11 @@ const filled = (value) => typeof value === 'string' && value.trim().length > 0;
 const allRules = (models) => models.flatMap((model) => list(model.operations)).flatMap((operation) => [...list(operation.rules), ...list(operation.judged).flatMap((item) => list(item.rules))]);
 const members = (models) => new Set(models.flatMap((model) => [model.identity?.name, ...list(model.fields).map((item) => item.name), ...list(model.operations).map((item) => item.name)].filter(Boolean).map((name) => `${model.name}.${name}`).concat(model.name)));
 
+// Of a model several activities share: what stands in it only because another one gave it. That one answers for it.
+function givenByOthers(reply, others) {
+  const parts = (model) => [...list(model?.fields), ...list(model?.operations)].map((item) => item.name), shared = list(reply.models).map((model) => [model, others.find((item) => item.name === model.name)]).filter(([, there]) => there);
+  return Object.fromEntries(shared.map(([model, there]) => [`${model.name} (${list(there.biz).join(', ')})`, parts(there).filter((name) => !parts(model).includes(name))]).filter(([, names]) => names.length));
+}
 // `models`: those of this activity, joined with what other activities gave to the same ones.
 export function reviewInput(task, models, reply, { context, before = null, others = [], changed = null, handed = [], keepers = [], relied = {} } = {}) {
   const { activity, rule_lines, rules_kept_elsewhere, flows, other_flows, models_of_other_activities } = modelInput(task, { context, others });
@@ -15,7 +20,7 @@ export function reviewInput(task, models, reply, { context, before = null, other
   const open = new Set(list(before?.findings).flatMap((item) => list(item.rules)).concat(before && changed ? allRules(changed) : []).map((ref) => ref.split('.')[0])), touched = flows.filter((flow) => [...JSON.stringify(flow).matchAll(/"((?:INV|EX)-\d+)(?:\.\d+)?"/g)].some((match) => open.has(match[1])));
   return {
     guide: REVIEW_GUIDE, sections: [before ? 'again' : 'first'], activity, rule_lines, rules_kept_elsewhere, flows: before && touched.length ? touched : flows, ...(before ? {} : { other_flows, models_of_other_activities, reasons: Object.fromEntries(list(reply.models).map((model) => [model.name, [model.together, model.instead, model.why, ...list(model.groups).map((group) => group.why), ...list(model.refers).map((item) => item.why)].filter(filled)]).filter(([, texts]) => texts.length)) }), job: `review-${task.biz}`,
-    classes: models.map(classText).join('\n\n'),
+    classes: models.map(classText).join('\n\n'), ...((given) => (Object.keys(given).length ? { given_by_others: given } : {}))(givenByOthers(reply, others)),
     placed: Object.fromEntries(list(reply.models).flatMap((model) => list(model.operations).map((operation) => [`${model.name}.${operation.name}`, [...list(operation.rules), ...list(operation.judged).flatMap((item) => list(item.rules))]])).filter(([, rules]) => rules.length)),
     ...(list(reply.no_model).length ? { no_model: reply.no_model } : {}),
     // In full what the model takes; of the rest the name is enough to see that it is there.

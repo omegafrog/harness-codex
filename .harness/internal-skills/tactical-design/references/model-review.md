@@ -17,6 +17,7 @@ A rule is kept when the model as written cannot get into a state, or give a resu
 - A rule has to hold in every part that speaks of it: what an operation does, what it rejects, and the `when` of the state it moves. One of them that says otherwise breaks it; an `Optional` that may be left out where the rule needs it does too.
 - Judge only this. Names, style, storage, technology, screens, and other ways to cut the model are no finding. A rule of `rules_kept_elsewhere` is kept elsewhere.
 
+- `given_by_others` names the fields and operations of a shared model that another activity put there. They count where they keep a rule, but what is wrong, left over or unasked in them is that activity's to change: no finding here, and it leaves no finding and no `wish` open.
 - `kept_by_others` are lines that a model of another context keeps. Judge them by what `models_of_other_contexts` says of that operation, and name it in `kept`; where it does not keep the line, that is a finding. Other way round: a fact or a decision that a model of `models_of_other_contexts` holds and a model here holds again is a finding. `others_rely_on` are rules other activities leave to these operations: one that no longer keeps them is a finding, or `broken`.
 - `no_model` are lines the maker put into no model, with the reason. That is right only for what this activity does not do while it runs, such as how the product is tested or improved by its makers. Any other line there is not kept. The other way round, a model that only holds such lines is `unasked`.
 

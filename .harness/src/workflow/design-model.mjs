@@ -88,9 +88,10 @@ const byParts = (by) => { const [, biz, name, operation] = /^(?:(BIZ-\d+)[\s:]+)
 export const keeperFor = (by, keepers) => { const { biz, name, operation } = byParts(by); return keepers.find((item) => item.name === name && (!biz || item.biz === biz) && item.operations.some((one) => one.name === operation)) ?? null; };
 const lentLines = (reply) => list(reply?.kept_by_others).flatMap((item) => list(item?.rules));
 // A command goes with its rules: one whose rules a model elsewhere keeps, or that is named there, is taken by it.
-export function lentSteps(task, item) {
+export function lentSteps(task, item, all = [item]) {
+  const said = new Set(all.flatMap((other) => list(other?.steps)));
   const steps = list(task.flows).flatMap((flow) => flow.paths.flatMap((path) => path.steps)).filter((step) => step.command && [...list(step.rules), ...list(step.events).flatMap((event) => list(event.rules))].some((ref) => list(item?.rules).includes(ref)));
-  return unique([...list(item?.steps), ...steps.map((step) => step.id)]);
+  return unique([...list(item?.steps), ...steps.map((step) => step.id).filter((id) => !said.has(id))]);
 }
 export function keeperInput(keepers, whole = []) {
   const line = (item) => `${item.name} ${item.korean}: ${oneLine(item.purpose ?? '')}; ${whole.includes(item) ? `holds ${item.fields.map((field) => `${field.name}: ${field.type}`).join(', ') || 'nothing'}; ${item.operations.map((one) => `${signature(one)} (${oneLine(one.does)}${list(one.rejects).map((no) => `; ${no.error}: ${oneLine(no.when)}`).join('')})`).join('; ')}` : `holds ${item.fields.map((field) => field.name).join(', ') || 'nothing'}; ${item.operations.map((one) => one.name).join(', ')}`}`;
@@ -419,7 +420,7 @@ export function keptModel(task, reply, context, groups = [], handed = [], keeper
       steps: list(operation.steps).map((id) => { const { actor, command } = task.commands.find((item) => item.id === id); return { actor, command }; }), events: madeBy(task, models, model, operation) })) })),
     reactions: list(reply.reactions).map((item) => ({ policy: task.policies.find((policy) => policy.id === item.policy).policy, calls: item.calls })),
     actor_steps: list(reply.actor_steps).map((item) => { const { actor, command } = task.commands.find((step) => step.id === item.step); return { actor, command, why: item.why }; }),
-    no_model: list(reply.no_model).map((item) => ({ rules: item.rules.map(line), why: item.why })), ...(list(reply.kept_by_others).length ? { kept_by_others: reply.kept_by_others.map((item) => { const keeper = keeperFor(item.by, keepers); const commands = lentSteps(task, item).filter((id) => !every(models, (operation) => list(operation.steps)).some((entry) => entry.item === id)).flatMap((id) => task.commands.filter((one) => one.id === id)).map(({ actor, command }) => ({ actor, command })); return { rules: item.rules.map(line), ...(commands.length ? { commands } : {}), biz: keeper.biz, activity: keeper.activity, at: `${keeper.name}.${byParts(item.by).operation}` }; }) } : {}), elsewhere: task.elsewhere };
+    no_model: list(reply.no_model).map((item) => ({ rules: item.rules.map(line), why: item.why })), ...(list(reply.kept_by_others).length ? { kept_by_others: reply.kept_by_others.map((item) => { const keeper = keeperFor(item.by, keepers); const commands = lentSteps(task, item, reply.kept_by_others).filter((id) => !every(models, (operation) => list(operation.steps)).some((entry) => entry.item === id)).flatMap((id) => task.commands.filter((one) => one.id === id)).map(({ actor, command }) => ({ actor, command })); return { rules: item.rules.map(line), ...(commands.length ? { commands } : {}), biz: keeper.biz, activity: keeper.activity, at: `${keeper.name}.${byParts(item.by).operation}` }; }) } : {}), elsewhere: task.elsewhere };
 }
 
 // The models of a context, each once: an activity that adds to a model another one declared gives only what it adds.

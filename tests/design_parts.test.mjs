@@ -429,3 +429,9 @@ test('a rule may be kept by the model of another context that holds the fact', (
   assert.equal(answer({ 'INV-01.1': 'Loan.extend', 'INV-01.2': 'BIZ-02 Counter.add' }), '');
   assert.match(answer({ 'INV-01.1': 'Loan.extend' }), /INV-01\.2 is neither/, 'what is left to another model is judged too');
 });
+
+test('a reader is told which parts of a shared model another activity gave', () => {
+  const task = modelTask(STORM, parts(), 'BIZ-01'), reply = { models: LOANS({ ...LOAN, operations: [EXTEND] }) }, there = [{ name: 'Loan', biz: ['BIZ-02'], fields: [LOAN.fields[0], { name: 'closedAt', type: 'Instant' }], operations: [operation('close')] }];
+  assert.deepEqual(reviewInput(task, reply.models, reply, { context: 'library', others: there }).given_by_others, { 'Loan (BIZ-02)': ['closedAt', 'close'] });
+  assert.equal(reviewInput(task, reply.models, reply, { context: 'library' }).given_by_others, undefined);
+});
