@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { cliContext } from '../../.harness/src/workflow/cli-context.mjs';
 import { MODEL_METHOD, acceptDesignPart, designPartStep, modelQuestion, openDesignPart, partDocument, partQuestion, staleIds } from '../../.harness/src/workflow/design-parts.mjs';
 import { recordSectionCheck } from '../../.harness/src/workflow/section-check-record.mjs';
-import { MODEL_STEPS, classText, contextModels, designWithModels, groupInput, groupProblems, keptModel, linesDigest, list, mergedReply, modelDocument, modelInput, modelProblems, modelTask, modelsNamed, numberedGroups, settled, wordsFor } from '../../.harness/src/workflow/design-model.mjs';
+import { MODEL_STEPS, againstProblems, classText, contextModels, designWithModels, groupInput, groupProblems, keptModel, linesDigest, list, mergedReply, modelDocument, modelInput, modelProblems, modelTask, modelsNamed, numberedGroups, settled, wordsFor } from '../../.harness/src/workflow/design-model.mjs';
 import { MODEL_LOOKS, openFindings, reviewInput, reviewProblems } from '../../.harness/src/workflow/model-review.mjs';
 import { findExecutionInput } from '../../.harness/src/workflow/execution-input.mjs';
 import { runRoles } from '../../.harness/src/stakeholders/run-roles.mjs';
@@ -18,7 +18,7 @@ import { sectionErrors } from './harness-check.mjs';
 
 const USAGE = `Usage: harness-design-part.mjs <command> --execution-id <the execution id of your assignment>
   next   [--biz <BIZ-nn>]         names the part to do now and what to read for it
-  model  --biz <BIZ-nn> [--change <file>]  has the model of an activity made, compared with the rules and put right; --change: the words of the user about a model that is there
+  model  --biz <BIZ-nn or name> [--change user|<file>] [--show]  has the model of an activity made, compared with the rules and put right; --change: the words of the user about a model that is there, the word user takes them from the assignment; --show: pauses right after
   pause  --part <part> [--partly] checks the part and writes the question that shows it to the user; --partly: activities are left
   accept --part <part> [--whole]  records that the user goes on; --whole: to the end without another stop
 `;
@@ -43,29 +43,32 @@ async function main() {
   const modelling = due === 'domain-model' && (command !== 'pause' || part === due) ? await models({ root, planSetId, home, storm, document, execution }) : null;
   if (command === 'model' && !modelling) throw new Error('the models are accepted already; `next` names what is due');
   if (command === 'model') {
-    if (!/^BIZ-\d+$/.test(flag('biz') ?? '')) throw new Error('--biz <BIZ-nn> is required');
-    const wish = flag('change') === null ? null : (await readFile(flag('change'), 'utf8')).trim();
-    return print(await modelling.make(flag('biz'), wish || null, points));
+    const biz = modelling.named(flag('biz')), wish = flag('change') === null ? null : flag('change') === 'user' ? await wordsOfUser(root, execution) : (await readFile(flag('change'), 'utf8')).trim();
+    const made = await modelling.make(biz, wish || null, points);
+    if (!made.kept || !rest.includes('--show')) return print(made);
+    const { next: _, left: __, ...done } = made;
+    return print({ ...done, ...await showModels(true) });
   }
   if (command !== 'pause') return print(modelling ? await modelling.next(flag('biz')) : { ...designPartStep(root, planSetId), ...(points.length ? { left_to_the_design: points } : {}) });
   if (due !== part) throw new Error(`${part} is not the part to stop after; run next`);
-  if (modelling) {
+  if (modelling) return print(await showModels(rest.includes('--partly')));
+  async function showModels(partly) {
     const { seen, left } = await modelling.state();
-    if (left.length && !(rest.includes('--partly') && seen.length)) { process.exitCode = 1; return print({ errors: [{ code: 'MODEL_MISSING', why: `no model yet for ${left.join(', ')}`, fix: 'make them (`next`), or --partly when the user asked to see some activities first' }] }); }
+    if (left.length && !(partly && seen.length)) { process.exitCode = 1; return { errors: [{ code: 'MODEL_MISSING', why: `no model yet for ${left.join(', ')}`, fix: 'make them (`next`), or --partly when the user asked to see some activities first' }] }; }
     const view = join(home, 'domain-model.md');
     await writeFile(view, modelDocument(seen));
     if (left.length) {
       await writeFile(questions, `${JSON.stringify(modelQuestion(execution, seen.map((entry) => `${entry.biz} ${entry.name}`), left, view), null, 1)}\n`);
-      return print({ part, document: view, next: ASK });
+      return { part: 'domain-model', document: view, next: ASK };
     }
     const target = join(root, 'docs/specs', planSetId, 'tactical-design.md');
     await writeFile(target, designWithModels(await document('tactical-design.md'), seen, planSetId));
     // The diagrams are drawn with the next part: the picture follows models the user has seen.
-    const errors = [...await sectionErrors({ root, section: part, planSetId }), ...await sectionErrors({ root, section: 'aggregate-design', planSetId })].filter((error, at, all) => !/^CLASS_DIAGRAM/.test(error.code) && all.findIndex((other) => other.why === error.why) === at);
-    if (errors.length) { process.exitCode = 1; return print({ errors, next: 'correct the model of the activity (`model`), then run pause again; the tables are written from it' }); }
-    await recordSectionCheck(root, execution, part).catch(() => {});
-    await writeFile(questions, `${JSON.stringify(partQuestion(execution, part, view), null, 1)}\n`);
-    return print({ part, document: view, written: target, next: ASK });
+    const errors = [...await sectionErrors({ root, section: 'domain-model', planSetId }), ...await sectionErrors({ root, section: 'aggregate-design', planSetId })].filter((error, at, all) => !/^CLASS_DIAGRAM/.test(error.code) && all.findIndex((other) => other.why === error.why) === at);
+    if (errors.length) { process.exitCode = 1; return { errors, next: 'correct the model of the activity (`model`), then run pause again; the tables are written from it' }; }
+    await recordSectionCheck(root, execution, 'domain-model').catch(() => {});
+    await writeFile(questions, `${JSON.stringify(partQuestion(execution, 'domain-model', view), null, 1)}\n`);
+    return { part: 'domain-model', document: view, written: target, next: ASK };
   }
   const text = partDocument(await document('tactical-design.md'), part);
   const errors = await sectionErrors({ root, section: part, planSetId }), stale = staleIds(text ?? '', await document('requirements.md'));
@@ -80,6 +83,13 @@ async function main() {
   return print({ part, document: shown, next: ASK });
 }
 
+// What the user asked of this execution, as it was said.
+async function wordsOfUser(root, execution) {
+  const given = await readFile(join(root, '.io/runtime/executions', execution, 'feedback.json'), 'utf8').then(JSON.parse).catch(() => ({}));
+  if (!given.from_user || !given.inbound?.trim()) throw new Error('this execution was not started by a request of the user: write their words into a file and give it with --change <file>');
+  return given.inbound.trim();
+}
+
 // The models of the activities, kept beside the storming result they come from: a changed activity has to be modelled again.
 async function models({ root, planSetId, home, storm, document, execution }) {
   const parts = storm && activities(await document('requirements.md'), await document('stakeholder-analysis.md')), path = join(home, 'domain-model.json');
@@ -89,6 +99,11 @@ async function models({ root, planSetId, home, storm, document, execution }) {
   const task = (biz) => modelTask(storm, parts, biz), kept = async () => { const all = (await readLedger(path))?.activities ?? {}; return order.flatMap((biz) => (all[biz]?.digest === task(biz).digest && all[biz].steps === MODEL_STEPS && all[biz].context === contextOf(biz) ? [all[biz]] : [])); };
   const state = async () => { const seen = await kept(); return { seen, left: order.filter((biz) => !seen.some((entry) => entry.biz === biz)) }; };
   const others = async (biz) => contextModels((await kept()).filter((entry) => entry.biz !== biz && entry.context === contextOf(biz)));
+  const named = (given) => {
+    const all = toldFlows(storm, parts).map(({ part }) => part), plain = (text) => text.replace(/\s+/g, ''), wanted = plain(given ?? ''), found = all.filter((part) => part.id === wanted || (wanted && plain(part.name).includes(wanted)));
+    if (found.length !== 1) throw new Error(`--biz takes one of: ${all.map((part) => `${part.id} ${part.name}`).join(', ')}`);
+    return found[0].id;
+  };
   const next = async (wanted) => {
     const { left } = await state(), biz = wanted ?? left[0];
     return biz ? { parts: ['domain-model'], activity: biz, left, next: MAKE(biz) } : { parts: ['domain-model'], next: 'every activity has its model: `pause --part domain-model`' };
@@ -106,7 +121,7 @@ async function models({ root, planSetId, home, storm, document, execution }) {
       const draft = begun?.digest === wanted.digest && (begun.execution === execution || begun.wish === wish) ? begun : null;
       if (!draft && current && (!wish || (entry.wish === wish && entry.execution === execution))) {
         const { left } = await state(), open = list(entry.open);
-        return { kept: biz, ...(open.length ? { still_open: open.map((item) => item.id) } : {}), left, next: 'the user asked for more activities → `model --biz` for the next of them; some are left for later → `pause --part domain-model --partly`; none is left → `pause --part domain-model`' };
+        return { kept: biz, ...(open.length ? { still_open: open.map((item) => item.id) } : {}), ...(wish && entry.touched ? { touched: entry.touched } : {}), ...(list(entry.noticed).length ? { noticed: entry.noticed.map((item) => `${item.case} → ${item.needs}`) } : {}), left, next: 'the user asked for more activities → `model --biz` for the next of them; some are left for later → `pause --part domain-model --partly`; none is left → `pause --part domain-model`' };
       }
       if (Date.now() - started > STEP_SECONDS * 1000) return { under_way: biz, next: 'run the same command again: it goes on from here' };
       const grouped = ledger?.groups?.[biz], groups = grouped?.digest === linesDigest(wanted) ? grouped.groups : null;
@@ -123,11 +138,12 @@ async function models({ root, planSetId, home, storm, document, execution }) {
         if (findings.length) Object.assign(input, { present_model: { ...base, models: modelsNamed(list(base.models), findings.map((item) => item.at)) }, classes: list(base.models).map(classText).join('\n\n'), findings, flows: reviewInput(wanted, [], base, { context, before: { findings } }).flows });
         const whole = (reply) => { const merged = mergedReply(change ? base : null, reply); return Array.isArray(merged?.models) ? settled(merged, groups, around) : merged; };
         const turn = draft ? `-${draft.looks + 1}` : '';
-        const done = await asks(`model-${biz}${turn}`, { guide: MODEL_METHOD, sections: change ? ['models', 'change'] : ['models'], words: wordsFor(wanted, glossary), ...input, ...(wish && !draft ? { wish } : {}) }, (reply) => modelProblems(wanted, whole(reply), around, groups, { wish: wish ?? draft?.wish, base }));
+        const done = await asks(`model-${biz}${turn}`, { guide: MODEL_METHOD, sections: change ? ['models', 'change'] : ['models'], words: wordsFor(wanted, glossary), ...input, ...(wish && !draft ? { wish } : {}) }, (reply) => (wish && !draft && reply?.against ? againstProblems(wanted, reply) : modelProblems(wanted, whole(reply), around, groups, { wish: wish ?? draft?.wish, base })));
         if (!done.answer) return failed(done);
-        const reply = whole(done.answer), asked = [...(wish ? [{ id: 'F1', rules: [], at: '', case: wish, needs: wish }] : []), ...(wish ? list(entry?.open).map(({ rules, at, case: situation, needs, still }, index) => ({ id: `F${index + 2}`, rules, at, case: still ?? situation, needs })) : [])];
+        if (list(done.answer.against).length && wish && !draft) return { against_the_rules: done.answer.against, next: 'no model was changed: return blocked / DEPENDENCY_INCOMPLETE with owner_stage requirements and in dependency_gap the words of the user as they are and these rules' };
+        const reply = whole(done.answer), asked = [...(wish ? [{ id: 'F1', wish: true, rules: [], at: '', case: wish, needs: wish }] : []), ...(wish ? list(entry?.open).map(({ rules, at, case: situation, needs, still }, index) => ({ id: `F${index + 2}`, rules, at, case: still ?? situation, needs })) : [])];
         // A wish on a model that was read before is looked at for itself, not the whole model once more.
-        await save((before) => ({ drafts: { ...before.drafts, [biz]: { execution, digest: wanted.digest, wish: draft?.wish ?? wish ?? null, reply, changed: list(done.answer.changed).map((model) => model.name), looked: false, looks: draft?.looks ?? (change ? 1 : 0), findings: draft ? findings : change ? asked : [], last: draft?.last ?? asked.length } } }));
+        await save((before) => ({ drafts: { ...before.drafts, [biz]: { execution, digest: wanted.digest, wish: draft?.wish ?? wish ?? null, touched: [...new Set([...list(draft?.touched), ...list(done.answer.changed).map((model) => model.name), ...list(done.answer.removed)])], noticed: list(draft?.noticed), reply, changed: list(done.answer.changed).map((model) => model.name), looked: false, looks: draft?.looks ?? (change ? 1 : 0), findings: draft ? findings : change ? asked : [], last: draft?.last ?? asked.length } } }));
         continue;
       }
       const made = keptModel(wanted, draft.reply, context, groups);
@@ -135,13 +151,13 @@ async function models({ root, planSetId, home, storm, document, execution }) {
         const before = draft.looks ? draft : null, models = contextModels([...(await kept()).filter((item) => item.biz !== biz && item.context === context), made]).filter((model) => made.models.some((item) => item.name === model.name));
         const done = await asks(`review-${biz}${before ? `-${draft.looks + 1}` : ''}`, reviewInput(wanted, models, draft.reply, { context, before, others: around, changed: list(draft.reply.models).filter((model) => draft.changed.includes(model.name)) }), (answer) => reviewProblems(wanted, models, answer, before, draft.reply));
         if (!done.answer) return failed(done);
-        const open = openFindings(done.answer, before), looks = draft.looks + 1, end = !open.length || looks >= MODEL_LOOKS;
-        await save((now) => ({ drafts: { ...now.drafts, [biz]: end ? undefined : { ...draft, looked: true, looks, findings: open, last: Math.max(draft.last, ...open.map((item) => Number(item.id.slice(1)))) } },
-          ...(end ? { activities: { ...now.activities, [biz]: { ...made, open, execution, wish: draft.wish } } } : {}) }));
+        const open = openFindings(done.answer, before), looks = draft.looks + 1, end = !open.length || looks >= MODEL_LOOKS, noticed = [...list(draft.noticed), ...list(before && done.answer.noticed)];
+        await save((now) => ({ drafts: { ...now.drafts, [biz]: end ? undefined : { ...draft, looked: true, looks, noticed, findings: open, last: Math.max(draft.last, ...open.map((item) => Number(item.id.slice(1)))) } },
+          ...(end ? { activities: { ...now.activities, [biz]: { ...made, open, execution, wish: draft.wish, touched: list(draft.touched), noticed } } } : {}) }));
       }
     }
   };
-  return { state, next, make };
+  return { state, next, make, named };
 }
 
 // Asks one fresh reader, through the runner of the provider, or started by the worker where there is none. Gives { answer }, or what the worker has to do.

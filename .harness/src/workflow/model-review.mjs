@@ -31,7 +31,9 @@ const pointProblems = (name, items, task) => list(items).flatMap((item, at) => [
 export function reviewProblems(task, models, answer, before = null, reply = null) {
   if (before) {
     const told = new Map(list(answer?.findings).map((item) => [item?.id, item]));
-    return [...before.findings.filter((item) => typeof told.get(item.id)?.closed !== 'boolean').map((item) => `findings misses ${item.id}: closed true or false`), ...before.findings.filter((item) => told.get(item.id)?.closed === false && !filled(told.get(item.id).why)).map((item) => `${item.id} is not closed: say in why what can still happen and what is missing`), ...pointProblems('broken', answer?.broken, task)];
+    // What is left of a wish stands in the words of the user; anything else is a point of its own.
+    const plain = (text) => String(text ?? '').replace(/\s+/g, ' ').trim(), unsaid = before.findings.filter((item) => item.wish && told.get(item.id)?.closed === false && !(plain(told.get(item.id).not_done).length > 3 && plain(item.case).includes(plain(told.get(item.id).not_done))));
+    return [...unsaid.map((item) => `${item.id} is the wish of the user: to leave it open, copy into not_done the words of it that are not done. When all of it is done it is closed; what else you saw goes to noticed`), ...pointProblems('noticed', answer?.noticed, task), ...before.findings.filter((item) => typeof told.get(item.id)?.closed !== 'boolean').map((item) => `findings misses ${item.id}: closed true or false`), ...before.findings.filter((item) => told.get(item.id)?.closed === false && !filled(told.get(item.id).why)).map((item) => `${item.id} is not closed: say in why what can still happen and what is missing`), ...pointProblems('broken', answer?.broken, task)];
   }
   if (!Array.isArray(answer?.findings) || !answer.kept || typeof answer.kept !== 'object') return ['`kept` and `findings` are both needed; findings is [] when every rule is kept'];
   if (!Array.isArray(answer.from_elsewhere)) return ['`from_elsewhere` is missing: each thing a rule line uses that a flow of other_flows made; [] when there is none'];

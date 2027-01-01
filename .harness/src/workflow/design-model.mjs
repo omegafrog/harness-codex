@@ -88,7 +88,7 @@ export function wordsFor(task, glossary) {
 export function settled(reply, groups, others = []) {
   // One thing has one id: an id made out of the name of a model is the id that model has.
   const ids = new Map([...list(reply?.models), ...others].filter((model) => /Id$/.test(model?.identity?.name ?? '') && `${model.name}Id` !== upperFirst(model.identity.name)).map((model) => [`${model.name}Id`, upperFirst(model.identity.name)]));
-  if (ids.size) reply = { ...reply, models: JSON.parse(JSON.stringify(list(reply?.models), (key, value) => (['type', 'returns'].includes(key) && typeof value === 'string' ? value.replace(/[A-Za-z][A-Za-z0-9]*/g, (name) => ids.get(name) ?? name) : value))) };
+  if (ids.size) reply = { ...reply, models: JSON.parse(JSON.stringify(list(reply?.models), (key, value) => (key !== 'name' && typeof value === 'string' ? value.replace(/[A-Za-z][A-Za-z0-9]*/g, (name) => ids.get(name) ?? name) : value))) };
   const models = list(reply?.models), ownerOf = new Map(list(groups).flatMap((group) => { const owner = models.find((model) => list(model?.groups).some((item) => item?.id === group.id)); return owner ? group.rules.filter((ref) => list(owner.operations).some((operation) => allRefs(operation).includes(ref))).map((ref) => [ref, owner]) : []; }));
   const own = (model) => (ref) => !ownerOf.has(ref) || ownerOf.get(ref) === model;
   const taken = new Set(models.flatMap((model) => list(model?.operations).flatMap((operation) => list(operation?.steps))));
@@ -99,6 +99,8 @@ export function settled(reply, groups, others = []) {
 // Rule lines no model keeps, because they are about something other than this business.
 export const asideLines = (reply) => list(reply?.no_model).flatMap((item) => list(item?.rules));
 const typesOf = (model) => unique([...list(model.fields).map((item) => item.type), ...list(model.operations).flatMap((item) => [item.returns, ...list(item.params).map((param) => param.type)])].filter(filled).flatMap(namesIn));
+// A wish that a rule speaks against changes no model: whoever makes it says so, with the rules.
+export const againstProblems = (task, reply) => list(reply.against).filter((item) => !list(item?.rules).length || item.rules.some((ref) => !task.lines.some((line) => line.ref === ref || line.ref.split('.')[0] === ref) && !Object.keys(task.elsewhere ?? {}).some((rule) => rule.split(' ')[0] === ref)) || !filled(item.why)).map(() => 'against: each needs `rules` (ids of rules in the input) and `why`: what the rule says and what the wish wants instead');
 // The models that `names` speaks of, with the types they are made of: all somebody needs who puts one of them right.
 export function modelsNamed(models, names) {
   const wanted = new Set(models.filter((model) => names.some((name) => new RegExp(`\\b${model.name}\\b`).test(name))).map((model) => model.name));
@@ -341,6 +343,7 @@ export function modelDocument(entries) {
     if (loose.length) out.push('### 여러 곳에서 쓰는 값', '', '```text', loose.map(classText).join('\n\n'), '```', '', ...loose.flatMap(operationNotes));
     if (entry.reactions.length) out.push('### 이벤트 뒤에 저절로 이어지는 일', '', ...entry.reactions.map((item) => `- ${item.policy} → \`${item.calls}\``), '');
     if (list(entry.open).length) out.push('### 검토에서 남은 점', '', ...entry.open.map((item) => `- ${unique(item.rules.map((ref) => ref.split('.')[0])).join(', ') || '남은 내용'}${item.at ? ` (\`${item.at}\`)` : ''}: ${oneLine(item.still ?? item.case)} → ${oneLine(item.needs)}`), '');
+    if (list(entry.noticed).length) out.push('### 요청 밖에서 보인 점', '', ...entry.noticed.map((item) => `- ${unique(item.rules.map((ref) => ref.split('.')[0])).join(', ')}${item.at ? ` (\`${item.at}\`)` : ''}: ${oneLine(item.case)} → ${oneLine(item.needs)}`), '');
     if (entry.actor_steps.length) out.push('### 모델이 알 필요 없는 커맨드', '', ...entry.actor_steps.map((item) => `- ${item.actor} — ${item.command}: ${oneLine(item.why)}`), '');
     if (list(entry.no_model).length) out.push('### 모델에 넣지 않은 규칙', '', ...entry.no_model.map((item) => `- ${unique(item.rules.map((rule) => `${rule.rule} ${rule.title}`)).join(', ')}: ${oneLine(item.why)}\n${item.rules.map((rule) => `  - ${rule.line}`).join('\n')}`), '');
     const where = every(entry.models, (operation) => [...operation.rules, ...operation.judged.flatMap((item) => item.rules)]), rules = unique(where.map(({ item }) => `${item.rule} ${item.title}`));

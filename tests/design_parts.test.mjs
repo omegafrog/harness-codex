@@ -273,6 +273,24 @@ test('the command makes the models of one activity after the other, and stops ea
   tell({ job: small.job, findings: [{ id: 'F1', closed: true }, { id: 'F2', closed: true }], broken: [] });
   assert.deepEqual([later(...wish).kept, later(...wish).still_open], ['BIZ-01', undefined], 'done once, the same wish is not done again');
   assert.match(readFileSync(later('pause', '--part', 'domain-model').document, 'utf8'), /연장 이유까지 지킨다/);
+  // One command takes the words of the user from the assignment, has them done and writes the question.
+  put('.io/runtime/executions/e3/feedback.json', JSON.stringify({ feedback: 'x', inbound: '연장 날짜도 남겨 줘. 나머지는 그대로 둬.', from_user: true }));
+  const third = (...args) => { const done = spawnSync(process.execPath, [script, 'model', '--biz', ...args, '--show', '--execution-id', 'e3'], { cwd: root, encoding: 'utf8' }); try { return JSON.parse(done.stdout); } catch { return done.stderr; } }, say = (answer) => writeFileSync(join(root, '.io/runtime/executions/e3/subagents.jsonl'), `${JSON.stringify({ event: 'SubagentStop', agent_type: 'stakeholder_persona', result: JSON.stringify(answer) })}\n`, { flag: 'a' });
+  assert.match(third('없는 업무', '--change', 'user'), /takes one of: BIZ-01 대출/);
+  const user = ['대출', '--change', 'user'], words = input(third(...user));
+  assert.equal(words.wish, '연장 날짜도 남겨 줘. 나머지는 그대로 둬.');
+  say({ job: words.job, against: [{ rules: ['INV-99'], why: '다르다' }] });
+  assert.match(third(...user).start.problems.join(), /against: each needs/);
+  say({ job: words.job, against: [{ rules: ['INV-01'], why: '한 번만 연장한다' }] });
+  assert.match(third(...user).next, /owner_stage requirements/);
+  say({ job: words.job, changed: [{ ...loan, purpose: '연장 날짜까지 지킨다' }], removed: [], answers: [] });
+  const look = input(third(...user)), beside = { rules: ['INV-01.1'], at: 'Loan.extend', case: '연체를 늦게 본다', needs: '날짜를 받는다' };
+  say({ job: look.job, findings: [{ id: 'F1', closed: false, why: '연체를 늦게 본다', not_done: '연체를 가린다' }], broken: [] });
+  assert.match(third(...user).start.problems.join(), /copy into not_done the words/, 'a point outside the wish does not send the model back');
+  say({ job: look.job, findings: [{ id: 'F1', closed: true }], broken: [], noticed: [beside] });
+  const shown = third(...user);
+  assert.deepEqual([shown.kept, shown.touched, shown.noticed, shown.left, existsSync(join(root, '.io/runtime/executions/e3/issue-questions.json'))], ['BIZ-01', ['Loan'], ['연체를 늦게 본다 → 날짜를 받는다'], undefined, true]);
+  assert.match(readFileSync(shown.document, 'utf8'), /### 요청 밖에서 보인 점\n\n- INV-01 \(`Loan\.extend`\)/);
   put('.io/runtime/stakeholders/p1/event-storming/storm.json', JSON.stringify({ ...STORM, activities: { ...STORM.activities, 'BIZ-02': { ...STORM.activities['BIZ-02'], flows: [flowOf('반납', [{ actor: '사서', command: '책을 받는다', rules: [], events: [{ event: '반납됨', rules: [] }] }])] } } }));
   assert.deepEqual(run('next').left, ['BIZ-02'], 'a flow that changed has its activity modelled again');
   assert.deepEqual(run('accept', '--part', 'domain-model').parts, ['application-service']);
@@ -312,6 +330,7 @@ test('the user may join more into one model than the maker would', () => {
 });
 
 test('one thing has one id', () => {
-  const copy = { ...PERIOD, fields: [...PERIOD.fields, { name: 'of', type: 'Optional<LendingId>', means: '대출' }] }, models = [{ ...LOAN, name: 'Lending', operations: [] }, copy];
+  const copy = { ...PERIOD, fields: [...PERIOD.fields, { name: 'of', type: 'Optional<LendingId>', means: 'LendingId로 찾는다' }] }, models = [{ ...LOAN, name: 'Lending', operations: [] }, copy];
   assert.equal(settled({ models }, []).models[1].fields.at(-1).type, 'Optional<LoanId>');
+  assert.equal(settled({ models }, []).models[1].fields.at(-1).means, 'LoanId로 찾는다', 'also where a sentence names it');
 });
