@@ -72,7 +72,7 @@ The model is there (`present_model`, its ids are those of this input). Return on
 {"job": "", "changed": [], "removed": [], "answers": [{"finding": "F1", "how": ""}]}
 ```
 
-- `wish`: what the user wants changed. `still_open`, `findings`: where the model lets a rule be broken; `still` says what the last correction left. Put all of them right at once. `answers`: one for each of `findings`, with what you changed or the rule that speaks against it; `[]` without `findings`.
+- `wish`: what the user wants changed. Where it speaks of several activities, do the part about yours; others do the rest. `still_open`, `findings`: where the model lets a rule be broken; `still` says what the last correction left. Put all of them right at once. `answers`: one for each of `findings`, with what you changed or the rule that speaks against it; `[]` without `findings`.
 - A `wish` that wants something else to happen than a rule says changes no model: return only `{"job": "", "against": [{"rules": ["INV-04.2"], "why": ""}]}`, `why` in Korean with what the rule says and what the wish wants. How the model is cut, named or typed is never against a rule.
 - `changed`: each model that changes and each new one, whole. `removed`: names of those that go. `reactions`, `actor_steps` or `no_model` only when they change, then the whole list.
 - With `findings`, `present_model` holds the models they speak of, `classes` all of the activity.
