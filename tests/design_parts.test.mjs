@@ -128,7 +128,7 @@ test('the rules are grouped on their own, and a copy of the flows is no model', 
   assert.match(groupProblems(task, { groups: [group('연장', ['INV-01.1'], { facts: ['1', '2', '3', '4', '5', '6'], breaks: '' })] }).join('\n'), /6 facts[\s\S]*`breaks`[\s\S]*INV-01\.2 .* stands in 0 groups/);
   const groups = numberedGroups({ groups: [group('연체', ['INV-01.1']), group('횟수', ['INV-01.2'], { kept_by: 'judged' })] });
   const make = (taken, operations = [EXTEND]) => modelProblems(task, { models: LOANS({ ...LOAN, groups: taken, operations }), reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }, [], groups).join('\n');
-  assert.equal(make([{ id: 'G1' }, { id: 'G2', why: '동시에 두 번 연장된다' }]), '');
+  assert.equal(make([{ id: 'G1', facts: ['Loan.period'] }, { id: 'G2', facts: ['Loan.status'], why: '동시에 두 번 연장된다' }]), '');
   assert.match(make([{ id: 'G1' }, { id: 'G2' }]), /`why` is missing for G2/);
   assert.match(make([{ id: 'G1' }]), /G2 \(횟수\) is taken by 0 models/);
   assert.match(make([{ id: 'G1' }, { id: 'G2', why: '동시' }], [{ ...EXTEND, does: '연장을 요청한다' }]), /only repeats the words of a command/);
@@ -166,6 +166,7 @@ test('what no rule asks for any more is found and goes', () => {
   const task = modelTask(STORM, parts(), 'BIZ-01'), models = [{ ...LOAN, operations: [EXTEND] }], answer = { kept: Object.fromEntries(task.lines.map((line) => [line.ref, 'Loan.extend'])), findings: [], from_elsewhere: [] };
   assert.match(reviewProblems(task, models, answer).join(), /`unasked` is a list/);
   const left = { ...answer, unasked: [{ at: 'Loan.extend', what: '보증금' }] };
+  assert.deepEqual(openFindings({ ...left, unasked: [{ at: 'Loan.extend', what: '보증금' }, { at: 'Desk, Desk.ask', what: '창구' }] }, null, [{ name: 'Desk', operations: [{ name: 'ask' }] }]).map((item) => item.at), ['Loan.extend'], 'what another activity gave to a shared model is not taken out');
   assert.deepEqual(reviewProblems(task, models, left), []);
   assert.deepEqual(openFindings(left).map(({ id, rules, at }) => ({ id, rules, at })), [{ id: 'F1', rules: [], at: 'Loan.extend' }]);
 });
@@ -223,7 +224,7 @@ test('the command makes the models of one activity after the other, and stops ea
   const asked = input(make('BIZ-01'));
   assert.deepEqual([asked.sections, asked.context, asked.left_to_the_design, asked.words.length], [['models'], 'lending', ['BIZ-01 (INV-01): 재시도 — 횟수'], 1]);
   assert.equal(run('pause', '--part', 'domain-model', '--partly').status, 1, 'there is nothing to look at yet');
-  const loan = { ...LOAN, groups: [{ id: 'G1' }], operations: [EXTEND] }, one = { models: LOANS(loan), reactions: [{ policy: 'P1', calls: 'Loan.extend' }] };
+  const loan = { ...LOAN, groups: [{ id: 'G1', facts: ['Loan.period'] }], operations: [EXTEND] }, one = { models: LOANS(loan), reactions: [{ policy: 'P1', calls: 'Loan.extend' }] };
   read('model-BIZ-01', { models: LOANS({ ...LOAN, operations: [] }) });
   assert.ok(make('BIZ-01').start.problems.length);
   read('model-BIZ-01', one);
@@ -254,7 +255,7 @@ test('the command makes the models of one activity after the other, and stops ea
   assert.ok(!existsSync(join(root, 'docs/specs/p1/tactical-design.md')), 'the design is written when every activity has its model');
   read('group-BIZ-02', groups('INV-02.1'));
   assert.deepEqual(input(make('BIZ-02')).models_of_other_activities.map((model) => model.name).includes('Loan'), true);
-  read('model-BIZ-02', { models: [{ name: 'Loan', kind: 'aggregate', groups: [{ id: 'G1' }], operations: [operation('close', { steps: ['C1'], rules: ['INV-02.1'] })] }] });
+  read('model-BIZ-02', { models: [{ name: 'Loan', kind: 'aggregate', groups: [{ id: 'G1', facts: ['Loan.status'] }], operations: [operation('close', { steps: ['C1'], rules: ['INV-02.1'] })] }] });
   assert.ok(input(make('BIZ-02')).models_of_other_activities.length, 'where two activities meet is looked at from both sides');
   read('review-BIZ-02', { kept: { 'INV-02.1': 'Loan.close' }, findings: [], from_elsewhere: [], unasked: [] });
   assert.deepEqual(make('BIZ-02').left, []);
@@ -376,7 +377,29 @@ test('a message that was sent back is put right in part', () => {
   const change = completedReply({ models: LOANS({ ...LOAN, operations: [EXTEND] }) }, { changed: [{ name: 'Loan', purpose: '하나' }], removed: ['LoanStatus'], answers: [{ finding: 'F1', how: '고침' }] }, { changed: [{ name: 'LoanPeriod', korean: '기간' }] });
   assert.deepEqual([change.models.map((model) => model.name), change.models[0].purpose, change.models[1].korean, change.changed.map((model) => model.name), change.removed, change.answers.length], [['Loan', 'LoanPeriod'], '하나', '기간', ['Loan', 'LoanPeriod'], ['LoanStatus'], 1]);
   assert.deepEqual(settledGroups({ groups: [{ rules: ['A', 'B'] }, { rules: ['B', 'C'] }] }).groups.map((group) => group.rules), [['A', 'B'], ['C']]);
-  assert.equal(settled({ models: [{ ...STATUS, purpose: undefined }] }, []).models[0].purpose, '대출 상태 구분');
+  assert.equal(settled({ models: [LOAN, PERIOD, { ...STATUS, purpose: undefined }, { ...PERIOD, name: 'Unused' }] }, []).models.map((model) => model.purpose).slice(2).join(), '대출 상태 구분');
   const task = modelTask(STORM, parts(), 'BIZ-01');
   assert.deepEqual(modelInput(task, { present: { models: [] } }).other_flows, ['BIZ-02: 반납'], 'a correction can still say where something comes from');
+});
+
+test('each fact of a group has a place, and what is handed over has somebody who made it', () => {
+  const task = modelTask(STORM, parts(), 'BIZ-01'), groups = [{ id: 'G1', about: '연장', rules: ['INV-01.1', 'INV-01.2'], facts: ['연체'], kept_by: 'fact', breaks: '어긋난다' }];
+  const CHECK = { name: 'Desk', korean: '창구', kind: 'service', purpose: '연체를 본다', why: '둘을 본다', operations: [operation('check', { params: [{ name: 'period', type: 'LoanPeriod' }], returns: 'LoanPeriod', steps: [], rules: [] })] };
+  const at = (place, params = []) => modelProblems(task, { models: LOANS({ ...LOAN, groups: [{ id: 'G1', facts: place }], operations: [{ ...EXTEND, params }] }, CHECK), reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }, [], groups).filter((text) => /G1/.test(text)).join('\n');
+  const late = [{ name: 'late', type: 'Boolean' }], checked = [{ name: 'checked', type: 'Optional<LoanPeriod>' }], other = [{ name: 'checked', type: 'LoanStatus' }];
+  assert.deepEqual([at(['Loan.period']), at(['Loan.loanId']), at(['Loan.extend(late) < C1'], late), at(['Loan.extend(checked) < Desk.check'], checked), at(['Loan.extend(checked) < BIZ-02'], checked)], ['', '', '', '', '']);
+  assert.deepEqual([at(['Loan.extend']), at(['Loan.extend(checked) < LoanPeriod'], checked), at(['Loan.extend(checked) < Loan.period'], checked), at(['Loan.extend(checked) < Desk.check()'], checked)], ['', '', '', ''], 'every way to say it that can be followed will do');
+  assert.match(at([]), /one place for each of its 1 facts/);
+  assert.match(at(['Loan.late']), /no field and no operation late/);
+  assert.match(at(['Loan.extend(late) < Desk.check'], late), /only the word of the caller/);
+  assert.match(at(['Loan.extend(checked) < Desk.check'], other), /gives back nothing of LoanStatus/);
+  assert.match(at(['Loan.extend(checked) < Desk.look'], checked), /no operation Desk\.look/);
+  const two = (...place) => modelProblems(task, { models: LOANS({ ...LOAN, groups: [{ id: 'G1', facts: place }], operations: [{ ...EXTEND, params: checked }] }, CHECK), reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }, [], [{ ...groups[0], facts: ['시작', '기한'] }]).filter((text) => /G1/.test(text)).join('\n'), part = PERIOD.fields[0].name;
+  assert.match(two('Loan.period', 'Loan.period'), /stands at the same place/);
+  assert.match(two('Loan.extend(checked) < Desk.check', 'Loan.extend(checked) < Desk.check'), /stands at the same place/);
+  assert.equal(two(`Loan.period.${part}`, `Loan.extend(checked.${part}) < Desk.check`), '');
+  assert.equal(two('Loan.status', 'Loan.status'), '', 'one state may tell two facts');
+  assert.match(two('Loan.period.nothing', 'Loan.extend(checked.nothing) < Desk.check'), /has no part nothing[\s\S]*has no part nothing/);
+  const named = settled({ models: [{ name: 'Loan', groups: [{ id: 'G1' }], operations: [{ name: 'extend', rules: ['INV-01.1', 'INV-77'] }] }] }, groups);
+  assert.deepEqual(named.models[0].operations[0].rules, ['INV-01.1'], 'a rule only named in passing is no reason to send the message back');
 });

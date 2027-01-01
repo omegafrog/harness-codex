@@ -153,7 +153,7 @@ async function models({ root, planSetId, home, storm, document, execution }) {
         const before = draft.looks ? draft : null, models = contextModels([...(await kept()).filter((item) => item.biz !== biz && item.context === context), made]).filter((model) => made.models.some((item) => item.name === model.name));
         const done = await asks(`review-${biz}${before ? `-${draft.looks + 1}` : ''}`, reviewInput(wanted, models, draft.reply, { context, before, others: around, handed: before ? near(handed.map((item) => ({ ...item, activity: elsewhere.find((entry) => entry.biz === item.biz).name })), draft.reply, draft.wish) : handed, changed: list(draft.reply.models).filter((model) => draft.changed.includes(model.name)) }), (answer) => reviewProblems(wanted, models, answer, before, draft.reply));
         if (!done.answer) return failed(done);
-        const open = openFindings(done.answer, before), looks = draft.looks + 1, end = !open.length || looks >= MODEL_LOOKS, noticed = [...list(draft.noticed), ...list(before && done.answer.noticed)];
+        const open = openFindings(done.answer, before, around), looks = draft.looks + 1, end = !open.length || looks >= MODEL_LOOKS, noticed = [...list(draft.noticed), ...list(before && done.answer.noticed)];
         await save((now) => ({ drafts: { ...now.drafts, [biz]: end ? undefined : { ...draft, looked: true, looks, noticed, findings: open, last: Math.max(draft.last, ...open.map((item) => Number(item.id.slice(1)))) } },
           ...(end ? { activities: { ...now.activities, [biz]: { ...made, open, execution, wish: draft.wish, touched: list(draft.touched), noticed } } } : {}) }));
       }
@@ -171,7 +171,8 @@ const asker = ({ root, execution, home }) => async (name, { guide, sections, ...
   const binding = await findExecutionInput(root, execution).then(async (found) => JSON.parse(await readFile(join(root, found.path), 'utf8')).context.workspace.persona_binding ?? null).catch(() => null);
   if (binding && await loadRoleRunner(binding.provider)) {
     let job = { name, input: file }, problems = [], earlier = null;
-    for (let attempt = 1; attempt <= 2; attempt += 1) {
+    // Put right in part, a third message costs little against making the whole again.
+    for (let attempt = 1; attempt <= (complete ? 3 : 2); attempt += 1) {
       const [done] = await runRoles({ jobs: [job], binding, directory, seconds: REVIEW_SECONDS }), judged = done.error ? { problems: [done.error] } : judge(done.text, earlier);
       if (judged.answer) return judged;
       problems = judged.problems;

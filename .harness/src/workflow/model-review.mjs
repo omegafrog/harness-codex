@@ -49,9 +49,11 @@ export function reviewProblems(task, models, answer, before = null, reply = null
 
 const numbered = (items, from = 0) => list(items).map(({ rules, at, case: situation, needs }, index) => ({ id: `F${from + index + 1}`, rules, at: at ?? '', case: situation, needs }));
 // What is open after a look: all of the first one, or what the correction left.
-export function openFindings(answer, before = null) {
+export function openFindings(answer, before = null, others = []) {
+  // What another activity gave to a model is asked for there.
+  const theirs = members(others), unasked = list(answer.unasked).map((item) => ({ ...item, at: String(item.at).split(',').map((name) => name.trim()).filter((name) => !theirs.has(name)).join(', ') })).filter((item) => item.at);
   // What nothing asks for any more goes the same way as a broken rule.
-  if (!before) return numbered([...answer.findings, ...list(answer.unasked).map(({ at, what }) => ({ rules: [], at, case: `요구사항과 흐름에 없는 내용이다: ${what}`, needs: '이것을 말하는 필드, 인자, 타입, 설명을 모두 뺀다' }))]);
+  if (!before) return numbered([...answer.findings, ...unasked.map(({ at, what }) => ({ rules: [], at, case: `요구사항과 흐름에 없는 내용이다: ${what}`, needs: '이것을 말하는 필드, 인자, 타입, 설명을 모두 뺀다' }))]);
   const told = (item) => answer.findings.find((other) => other.id === item.id), left = before.findings.filter((item) => !told(item).closed).map((item) => ({ ...item, ...(item.wish && filled(told(item).at) ? { at: told(item).at } : {}), still: told(item).why.trim() }));
   return [...left, ...numbered(answer.broken, Math.max(0, before.last ?? 0, ...before.findings.map((item) => Number(item.id.slice(1)))))];
 }

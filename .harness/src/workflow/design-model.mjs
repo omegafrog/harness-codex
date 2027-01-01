@@ -116,11 +116,21 @@ export function settled(reply, groups, others = []) {
   const ids = new Map([...list(reply?.models), ...others].filter((model) => /Id$/.test(model?.identity?.name ?? '') && `${model.name}Id` !== upperFirst(model.identity.name)).map((model) => [`${model.name}Id`, upperFirst(model.identity.name)]));
   if (ids.size) reply = { ...reply, models: JSON.parse(JSON.stringify(list(reply?.models), (key, value) => (key !== 'name' && typeof value === 'string' ? value.replace(/[A-Za-z][A-Za-z0-9]*/g, (name) => ids.get(name) ?? name) : value))) };
   const models = [...list(reply?.models)], ownerOf = new Map(list(groups).flatMap((group) => { const owner = models.find((model) => list(model?.groups).some((item) => item?.id === group.id)); return owner ? group.rules.filter((ref) => list(owner.operations).some((operation) => allRefs(operation).includes(ref))).map((ref) => [ref, owner]) : []; }));
-  const own = (model) => (ref) => !ownerOf.has(ref) || ownerOf.get(ref) === model;
+  const lines = new Set(list(groups).flatMap((group) => list(group.rules)));
+  // What is no line of this activity is named in passing; a line left without an owner is still found.
+  const own = (model) => (ref) => (!lines.size || lines.has(ref)) && (!ownerOf.has(ref) || ownerOf.get(ref) === model);
   const taken = new Set(models.flatMap((model) => list(model?.operations).flatMap((operation) => list(operation?.steps))));
   const placed = new Set(every(models, allRefs).map(({ item }) => item));
+  // What this activity adds to a model of another one is of the kind that model has.
+  for (const [at, model] of models.entries()) { const there = model && !model.kind && others.find((item) => item.name === model.name); if (there) models[at] = { ...model, kind: there.kind }; }
   // The word of an enum and its values say what it is for.
   for (const [at, model] of models.entries()) if (model?.kind === 'enum' && filled(model.korean) && !filled(model.purpose)) models[at] = { ...model, purpose: `${model.korean} 구분` };
+  // A value nothing uses any more goes, as its use did.
+  for (;;) {
+    const used = new Set([...models, ...others].flatMap((model) => typesOf(model ?? {}))), at = models.findIndex((model) => ['value', 'enum'].includes(model?.kind) && filled(model.name) && !used.has(model.name) && !list(model.groups).length && !list(model.operations).some((item) => allRefs(item).length || list(item?.steps).length));
+    if (at < 0) break;
+    models.splice(at, 1);
+  }
   return { ...reply, ...(reply?.no_model ? { no_model: list(reply.no_model).map((item) => ({ ...item, rules: list(item?.rules).filter((ref) => !placed.has(ref)) })).filter((item) => item.rules.length) } : {}), ...(reply?.actor_steps ? { actor_steps: list(reply.actor_steps).filter((item) => !taken.has(item?.step)) } : {}), models: models.map((model) => (list(model?.operations).length ? { ...model, operations: model.operations.map((operation) => ({ ...operation, ...(operation.rules ? { rules: operation.rules.filter(own(model)) } : {}), ...(operation.judged ? { judged: operation.judged.map((item) => ({ ...item, rules: list(item.rules).filter(own(model)) })).filter((item) => item.rules.length) } : {}) })) } : model)) };
 }
 
@@ -214,6 +224,7 @@ export function modelProblems(task, reply, others = [], groups = null, { wish = 
     }
   }
   if (groups) problems.push(...groupedProblems(groups, models, new Set(asideLines(reply)), (model) => (wish ? Infinity : Math.max(GROUPS, list(list(base?.models).find((item) => item.name === model.name)?.groups).length))), ...copiedProblems(task, models));
+  if (groups && !base) problems.push(...factProblems(task, groups, models, others, handed));
   problems.push(...classProblems(models, others, handed), ...hollowProblems(task, models, others));
   const lines = new Set(task.lines.map((line) => line.ref)), placed = every(models, allRefs);
   for (const { item, at } of placed) if (!lines.has(item)) say(`${at}: there is no rule line ${item}`);
@@ -288,6 +299,58 @@ function hollowProblems(task, models, others) {
 }
 
 // Each group goes to one model as a whole. A model that takes a second one says what makes them one: apart is the rule, together the exception.
+// Each fact a group is decided by has a place, and what is handed over has somebody who made it: decided while the model is made, not found missing by its reviewer.
+// How a place is written is no matter as long as it can be followed.
+const PLACE = /^(\w+)\.(\w+)((?:\.\w+)*)(?:\(([^)]*)\))?(?:\s*<\s*(\S.*))?$/;
+function factProblems(task, groups, models, others, handed) {
+  const problems = [], all = [...models, ...others, ...handed], commands = new Set(task.commands.map((item) => item.id));
+  const parts = (name) => all.filter((model) => model?.name === name), own = (type) => (filled(type) ? namesIn(type).filter((name) => !BASIC.includes(name) && !HOLDERS.includes(name) && name !== 'void') : []);
+  const operations = (name, member) => parts(name).flatMap((one) => list(one.operations)).filter((one) => one?.name === member);
+  const fields = (name) => parts(name).flatMap((one) => list(one.fields)).map((field) => (typeof field === 'string' ? { name: field.split(':')[0].trim(), type: field.slice(field.indexOf(':') + 1).trim() } : field));
+  const holds = (name, member) => fields(name).some((field) => field?.name === member) || parts(name).some((one) => one.identity?.name === member);
+  // What a type is made of, down to its last part.
+  const within = (types) => { const seen = new Set(types); for (const name of seen) for (const field of fields(name)) own(field?.type).forEach((more) => seen.add(more)); return seen; };
+  const meet = (one, other) => { const [left, right] = [within(own(one)), within(own(other))]; return own(other).some((name) => left.has(name)) || own(one).some((name) => right.has(name)); };
+  // The part of an object a fact is read from; of a type nothing is known about any part will do. Gives the first name that is not there.
+  const lost = (types, path) => { let now = types.flatMap(own); for (const step of path) { const known = now.filter((name) => fields(name).length), next = known.flatMap(fields).filter((field) => field?.name === step); if (known.length && known.length === now.length && !next.length) return step; now = next.flatMap((field) => own(field.type)); if (!now.length) return null; } return null; };
+  const made = (name) => parts(name).some((one) => ['aggregate', 'service', 'outside'].includes(one.kind) || one.from) || handed.some((one) => one.name === name) || all.some((one) => list(one.operations).some((item) => own(item?.returns).some((type) => within([type]).has(name))) || (one.kind === 'aggregate' && fields(one.name).some((field) => own(field?.type).includes(name))));
+  for (const model of models) for (const item of list(model?.groups)) {
+    const group = groups.find((one) => one.id === item?.id), facts = list(group?.facts), places = list(item?.facts);
+    if (!group) continue;
+    if (places.length !== facts.length) { problems.push(`${model.name} ${item.id}: \`facts\` needs one place for each of its ${facts.length} facts, in their order (${facts.join(' / ')}): "Model.field", or "Model.operation(param) < who made it"`); continue; }
+    const spots = new Map();
+    for (const [at, place] of places.entries()) {
+      // Two facts read from one object: which part of it tells each. An object that has no such part keeps neither.
+      const same = (spot, types) => { if (spots.has(spot) && types.flatMap(own).some((name) => fields(name).length)) say(`"${facts[spots.get(spot)]}" stands at the same place: name the part of ${types.join(', ')} that tells each ("Loan.period.due", "Loan.extend(reader.grade) < Reader.check"), and add the one that is missing`); else spots.set(spot, at); };
+      const say = (text) => problems.push(`${model.name} ${item.id}, "${facts[at]}" at "${place}": ${text}`), [, name, member, more, inner, from] = PLACE.exec(oneLine(String(place ?? ''))) ?? [];
+      if (!name) { say('a place is "Model.field", or "Model.operation(param) < who made it"'); continue; }
+      if (holds(name, member)) {
+        const types = fields(name).filter((field) => field?.name === member).map((field) => field.type), path = more.split('.').filter(Boolean), gone = lost(types, path);
+        if (gone) say(`${types.join(', ')} has no part ${gone}`); else same(`${name}.${member}${more}`, path.length ? [] : types);
+        continue;
+      }
+      const there = operations(name, member), [param, ...path] = (inner?.trim() ?? '').split('.');
+      if (!there.length) { say(`${name} has no field and no operation ${member}`); continue; }
+      if (!param) continue;
+      const types = there.flatMap((one) => list(one.params)).filter((one) => (path.length ? [param] : param.split(/[\s,:]+/)).includes(one?.name)).map((one) => one.type), source = from?.replace(/\(.*$/, '').trim();
+      if (!types.length) { say(`${name}.${member} takes no ${param}`); continue; }
+      const gone = lost(types, path);
+      if (gone) { say(`${types.join(', ')} has no part ${gone}`); continue; }
+      same(`${name}.${member}(${param}${path.map((step) => `.${step}`).join('')})`, path.length ? [] : types);
+      if (!source) { say('say who made it: "< C2" for what an actor says, "< Loan.extend" for what an operation gives back, "< BIZ-02" for another activity'); continue; }
+      if (commands.has(source.split(/[\s:]/)[0])) continue;
+      if (!types.some((type) => own(type).length)) { say(`${types.join(', ')} handed on is only the word of the caller: take the object it was made in`); continue; }
+      if (/^BIZ-\d+/.test(source)) continue;
+      const [maker, by] = source.split('.');
+      if (!parts(maker).length) say(`there is no ${maker}`);
+      else if (!by || holds(maker, by)) { if (!made(maker)) say(`nobody makes ${maker}: no operation gives it back and no model holds it`); }
+      else if (!operations(maker, by).length) say(`there is no operation ${source}`);
+      else if (!operations(maker, by).some((one) => types.some((type) => meet(one.returns, type)))) say(`${source} gives back nothing of ${types.join(', ')}: one of the two has to change`);
+    }
+  }
+  return problems;
+}
+
 function groupedProblems(groups, models, outside, most) {
   const problems = [], taken = models.flatMap((model) => list(model.groups).map((item) => ({ model, id: item?.id, why: item?.why })));
   for (const { model, id } of taken) if (!groups.some((group) => group.id === id)) problems.push(`${model.name}: there is no group ${id}`);
